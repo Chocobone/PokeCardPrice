@@ -1,7 +1,7 @@
 # 기술 조사: 카드 검색·시세 조회 API 계약
 
 > **작성일**: 2026-11-17 (초안, #12) / 2026-11-25 확정 (#8 1단계)
-> **관련 타스크**: #12 (초안·목업), #8 (확정·구현), #13·#10 (사용 예정)
+> **관련 타스크**: #12 (초안·목업), #8 (확정·구현), #10 (내 컬렉션, 2026-11-30 추가), #13·#14 (화면)
 
 ---
 
@@ -42,9 +42,13 @@
 | HTTP | `code` | 상황 |
 |------|--------|------|
 | 400 | `invalid_query` | 검색어가 비었거나 너무 김 |
-| 400 | `invalid_param` | `id`·`lang`·`page`·`size`·`period`·`direction`·`limit` 값이 잘못됨 |
-| 404 | `not_found` | 카드가 없음, 없는 경로 |
+| 400 | `invalid_param` | `id`·`cardId`·`lang`·`page`·`size`·`period`·`direction`·`limit` 값이 잘못됨 |
+| 400 | `invalid_body` | 요청 본문의 형식·값이 잘못됨, 모르는 필드 (본문이 16KB를 넘으면 413, JSON이 아니면 415) |
+| 403 | `forbidden_origin` | 다른 사이트의 화면에서 보낸 변경 요청 |
+| 404 | `not_found` | 카드·변형·항목이 없음(남의 항목 포함), 없는 경로, `DEMO_USER`가 꺼진 서버의 `/me/*` |
 | 405 | `method_not_allowed` | 허용하지 않는 메서드 |
+| 409 | `quantity_limit` | 합산한 수량이 9,999장을 넘음 |
+| 409 | `conflict` | 상태 등급을 바꾸면 이미 있는 항목과 겹침 |
 | 500 | `internal` | 서버 오류 (원인은 서버 로그에만 남긴다) |
 
 ### 2. 엔드포인트
@@ -97,6 +101,30 @@
   - 기준일·비교일 가격이 **모두 $1 이상**인 변형만.
   - 같은 카드는 변동률이 가장 큰(하락은 가장 작은) 변형 1개만.
 - 시세 데이터가 없으면 `asOf: null`, 비교일이 없으면 `asOf`는 기준일. 두 경우 모두 `items: []` (오류 아님).
+
+#### `/me/*` — 내 컬렉션 (#10)
+
+로그인이 없다(#9 보류). 서버에 `DEMO_USER=true`를 주면 모든 요청이 고정 사용자 1명으로 처리되고, 아니면 `/me/*`가 없다(404).
+켜면 서버에 접속할 수 있는 누구나 자료를 바꿀 수 있으므로 **공개 배포에 쓰지 않는다**. 다른 사이트의 브라우저 요청은 막지만(403) 브라우저 밖의 직접 호출은 막지 못한다.
+
+| 요청 | 본문 | 응답 |
+|------|------|------|
+| `GET /me/collection?page&size` | - | 200 `Page<CollectionItem>` (최근에 바꾼 순) |
+| `GET /me/collection/summary?period` | - | 200 `CollectionSummary` (`period` 기본 `30d`) |
+| `POST /me/collection` | `{cardId, variant, condition, quantity}` | 201 `CollectionEntry`. 같은 변형·상태가 있으면 수량을 더하고 200 |
+| `PATCH /me/collection/{id}` | `{condition?, quantity?}` 하나 이상 | 200 `CollectionEntry` |
+| `DELETE /me/collection/{id}` | - | 204 |
+| `GET /me/trades?cardId&page&size` | - | 200 `Page<UserTrade>` (거래일·id 내림차순) |
+| `POST /me/trades` | `{cardId, variant, priceKrw, tradeDate, condition}` | 201 `TradeEntry`. 같은 내용도 따로 등록한다 |
+| `PATCH /me/trades/{id}` | `{priceKrw?, tradeDate?, condition?}` 하나 이상 | 200 `TradeEntry`. 검증 상태가 `pending`으로 돌아간다 |
+| `DELETE /me/trades/{id}` | - | 204 |
+
+- 수량 1~9,999(합산 결과 포함). `priceKrw`는 문자열 정수 1~1,000,000,000. `tradeDate`는 1996-10-20~오늘(KST).
+- 카드와 변형은 바꿀 수 없다. 지우고 다시 등록한다.
+- 단가: 보유한 변형의 최신가 중 기준일이 오늘(KST)부터 30일 이내이고 원화로 환산되는 것. TCGCSV → Cardmarket 순. 상태 등급으로 할인하지 않는다. 한글판은 `null`(#7).
+- 총 평가액: 원 단위로 반올림한 단가 × 수량의 합. 목록의 `valueKrw` 합과 같다.
+- 증감: 현재 수량 × (현재 단가 − 비교 단가). 비교 단가는 같은 변형·소스에서 비교일까지 7일 안의 가장 늦은 가격을 그 날짜의 직전 환율로 환산한 값이다(환율 변동 포함). 비교 단가가 없거나 현재 단가와 기준일이 같으면 양쪽에서 뺀다. 그래서 `comparable`이 `priced`보다 적으면 증감은 총 평가액 전체의 증감이 아니다.
+- 거래가는 시세·평가액에 쓰지 않는다(#7).
 
 #### 대표가 (`CardSummary.price`, Q1)
 
@@ -184,6 +212,82 @@ interface MoversResponse {
   direction: 'up' | 'down'
   asOf: string | null           // 순위 기준일
   items: Mover[]
+}
+
+/** 보유 카드·거래가의 상태 등급 (좋은 순) */
+type Condition = 'near_mint' | 'lightly_played' | 'moderately_played' | 'heavily_played' | 'damaged'
+
+/** GET /me/collection 의 항목 */
+interface CollectionItem {
+  id: number
+  card: CardSummary
+  variant: string
+  condition: Condition
+  quantity: number
+  /** 보유한 변형의 단가. card.price(대표가)와 다를 수 있다. 쓸 수 있는 가격이 없으면 null */
+  unitPrice: Price | null
+  /** 원 단위 단가 × 수량. unitPrice 가 없으면 null */
+  valueKrw: string | null
+  updatedAt: string
+}
+
+/** 보유 카드 추가·수정 결과 */
+interface CollectionEntry {
+  id: number
+  cardId: number
+  variant: string
+  condition: Condition
+  quantity: number
+  updatedAt: string
+}
+
+interface Tally {
+  items: number
+  quantity: number
+}
+
+/** GET /me/collection/summary */
+interface CollectionSummary {
+  period: Period
+  /** 비교일 (오늘 KST - 기간) */
+  compareOn: string
+  itemCount: number
+  quantity: number
+  /** 총 평가액. 가격이 있는 항목이 없으면 "0" */
+  totalKrw: string
+  priced: Tally
+  unpriced: Tally
+  /** 증감에 쓴 항목. priced 보다 적을 수 있다 */
+  comparable: Tally
+  /** comparable 이 없으면 null */
+  changeKrw: string | null
+  /** comparable 이 없거나 비교 총액이 0이면 null */
+  changeRate: number | null
+}
+
+type VerificationStatus = 'pending' | 'accepted' | 'outlier' | 'rejected'
+
+interface TradeFields {
+  /** 원 단위 정수 문자열 */
+  priceKrw: string
+  tradeDate: string
+  condition: Condition
+  verificationStatus: VerificationStatus
+  createdAt: string
+}
+
+/** GET /me/trades 의 항목 */
+interface UserTrade extends TradeFields {
+  id: number
+  card: CardSummary
+  variant: string
+}
+
+/** 거래가 등록·수정 결과 */
+interface TradeEntry extends TradeFields {
+  id: number
+  cardId: number
+  variant: string
 }
 ```
 

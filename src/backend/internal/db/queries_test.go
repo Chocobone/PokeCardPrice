@@ -251,18 +251,18 @@ func TestUserCollectionAndTrade(t *testing.T) {
 		t.Fatalf("GetUserByEmail = %v, %v", byEmail.ID, err)
 	}
 
-	item, err := q.UpsertCollectionItem(ctx, dbq.UpsertCollectionItemParams{UserID: u.ID, CardVariantID: variantID, Condition: "near_mint", Quantity: 1})
+	item, err := q.AddCollectionItem(ctx, dbq.AddCollectionItemParams{UserID: u.ID, CardVariantID: variantID, Condition: "near_mint", Quantity: 1, MaxQuantity: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	item2, err := q.UpsertCollectionItem(ctx, dbq.UpsertCollectionItemParams{UserID: u.ID, CardVariantID: variantID, Condition: "near_mint", Quantity: 3})
+	item2, err := q.AddCollectionItem(ctx, dbq.AddCollectionItemParams{UserID: u.ID, CardVariantID: variantID, Condition: "near_mint", Quantity: 2, MaxQuantity: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if item2.ID != item.ID || item2.Quantity != 3 {
 		t.Errorf("수량 갱신: id %d→%d, quantity %d", item.ID, item2.ID, item2.Quantity)
 	}
-	items, err := q.ListCollectionItems(ctx, u.ID)
+	items, err := q.ListCollectionForValue(ctx, u.ID)
 	if err != nil || len(items) != 1 {
 		t.Fatalf("items = %d, %v", len(items), err)
 	}

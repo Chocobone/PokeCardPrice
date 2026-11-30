@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -27,6 +28,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	demo, err := demoUserFromEnv()
+	if err != nil {
+		return err
+	}
 	dsn, err := db.DSNFromEnv()
 	if err != nil {
 		return err
@@ -40,13 +45,24 @@ func run() error {
 		return err
 	}
 
+	q := dbq.New(pool)
+	var opt server.Options
+	if demo {
+		id, err := q.EnsureDemoUser(ctx)
+		if err != nil {
+			return fmt.Errorf("demo user: %w", err)
+		}
+		opt.UserID = &id
+		slog.Warn("DEMO_USER=true: 로그인 없이 누구나 /me/* 를 바꿀 수 있습니다. 공개 배포에 쓰지 마십시오")
+	}
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           server.New(pool, dbq.New(pool)),
+		Handler:           server.New(pool, q, opt),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -72,4 +88,16 @@ func run() error {
 	}
 	slog.Info("shutdown complete")
 	return nil
+}
+
+// demoUserFromEnv 는 DEMO_USER 설정이다 (#10 Q1). 잘못 쓴 값으로 열리거나 닫히지 않게 정해진 값만 받는다.
+func demoUserFromEnv() (bool, error) {
+	switch v := os.Getenv("DEMO_USER"); v {
+	case "true":
+		return true, nil
+	case "", "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("DEMO_USER: true 또는 false 여야 합니다 (%q)", v)
+	}
 }

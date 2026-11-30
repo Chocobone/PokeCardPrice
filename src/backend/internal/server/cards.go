@@ -128,14 +128,19 @@ type summaryInput struct {
 
 // summaries 는 카드들의 대표가를 한 번에 조회해 CardSummary 목록을 만든다. 순서는 입력 순서이다.
 func (h *cardHandlers) summaries(ctx context.Context, cards []summaryInput) ([]api.CardSummary, error) {
-	items := make([]api.CardSummary, len(cards))
 	if len(cards) == 0 {
-		return items, nil
+		return []api.CardSummary{}, nil
 	}
 	prices, err := h.latestPrices(ctx, cardIDs(cards))
 	if err != nil {
 		return nil, err
 	}
+	return h.summariesWith(ctx, cards, prices)
+}
+
+// summariesWith 는 이미 조회한 최신가로 CardSummary 목록을 만든다.
+func (h *cardHandlers) summariesWith(ctx context.Context, cards []summaryInput, prices map[int64][]api.LatestPrice) ([]api.CardSummary, error) {
+	items := make([]api.CardSummary, len(cards))
 	images, err := h.images(ctx, cards)
 	if err != nil {
 		return nil, err
