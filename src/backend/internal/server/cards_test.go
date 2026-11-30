@@ -87,7 +87,7 @@ func testServerPool(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	if _, err := pool.Exec(ctx, fixtureSQL); err != nil {
 		t.Fatalf("fixture: %v", err)
 	}
-	return newRouter(pool, dbq.New(pool), func() time.Time { return testNow }), pool
+	return newRouter(pool, dbq.New(pool), Options{}, func() time.Time { return testNow }), pool
 }
 
 // testNow 는 테스트 서버의 현재 시각이다 (2026-11-25 10:00 KST). 30d 시작일은 2026-10-26 이다.

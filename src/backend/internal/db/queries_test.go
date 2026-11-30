@@ -251,11 +251,11 @@ func TestUserCollectionAndTrade(t *testing.T) {
 		t.Fatalf("GetUserByEmail = %v, %v", byEmail.ID, err)
 	}
 
-	item, err := q.UpsertCollectionItem(ctx, dbq.UpsertCollectionItemParams{UserID: u.ID, CardVariantID: variantID, Condition: "near_mint", Quantity: 1})
+	item, err := q.AddCollectionItem(ctx, dbq.AddCollectionItemParams{UserID: u.ID, CardVariantID: variantID, Condition: "near_mint", Quantity: 1, MaxQuantity: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	item2, err := q.UpsertCollectionItem(ctx, dbq.UpsertCollectionItemParams{UserID: u.ID, CardVariantID: variantID, Condition: "near_mint", Quantity: 3})
+	item2, err := q.AddCollectionItem(ctx, dbq.AddCollectionItemParams{UserID: u.ID, CardVariantID: variantID, Condition: "near_mint", Quantity: 2, MaxQuantity: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

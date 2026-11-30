@@ -39,7 +39,7 @@ func expectError(t *testing.T, h http.Handler, method, path string, status int, 
 
 func TestHealthz(t *testing.T) {
 	var body map[string]string
-	rec := do(t, New(fakeDB{}, nil), http.MethodGet, "/healthz", &body)
+	rec := do(t, New(fakeDB{}, nil, Options{}), http.MethodGet, "/healthz", &body)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
@@ -54,7 +54,7 @@ func TestHealthz(t *testing.T) {
 
 func TestHealthzDBDown(t *testing.T) {
 	var body map[string]string
-	rec := do(t, New(fakeDB{err: errors.New("connection refused")}, nil), http.MethodGet, "/healthz", &body)
+	rec := do(t, New(fakeDB{err: errors.New("connection refused")}, nil, Options{}), http.MethodGet, "/healthz", &body)
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
@@ -65,15 +65,15 @@ func TestHealthzDBDown(t *testing.T) {
 }
 
 func TestHealthzMethodNotAllowed(t *testing.T) {
-	expectError(t, New(fakeDB{}, nil), http.MethodPost, "/healthz", http.StatusMethodNotAllowed, "method_not_allowed")
+	expectError(t, New(fakeDB{}, nil, Options{}), http.MethodPost, "/healthz", http.StatusMethodNotAllowed, "method_not_allowed")
 }
 
 func TestUnknownPath(t *testing.T) {
-	expectError(t, New(fakeDB{}, nil), http.MethodGet, "/nope", http.StatusNotFound, "not_found")
+	expectError(t, New(fakeDB{}, nil, Options{}), http.MethodGet, "/nope", http.StatusNotFound, "not_found")
 }
 
 func TestErrorWrittenOnce(t *testing.T) {
-	rec := do(t, New(fakeDB{}, nil), http.MethodGet, "/nope", nil)
+	rec := do(t, New(fakeDB{}, nil, Options{}), http.MethodGet, "/nope", nil)
 
 	// RequestLogger 와 프레임워크가 오류 처리기를 두 번 호출해도 응답은 한 번만 쓰여야 한다.
 	if n := strings.Count(rec.Body.String(), `"error"`); n != 1 {
@@ -106,7 +106,7 @@ func TestSearchParams(t *testing.T) {
 }
 
 func TestSearchValidation(t *testing.T) {
-	h := New(fakeDB{}, nil) // 검증 오류는 DB 에 닿기 전에 반환된다
+	h := New(fakeDB{}, nil, Options{}) // 검증 오류는 DB 에 닿기 전에 반환된다
 	for _, c := range []struct {
 		path, code string
 	}{

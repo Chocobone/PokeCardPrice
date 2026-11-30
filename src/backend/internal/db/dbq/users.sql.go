@@ -13,6 +13,53 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const addCollectionItem = `-- name: AddCollectionItem :one
+INSERT INTO collection_items (user_id, card_variant_id, condition, quantity)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id, card_variant_id, condition) DO UPDATE
+SET quantity = collection_items.quantity + EXCLUDED.quantity,
+    updated_at = now()
+WHERE collection_items.quantity + EXCLUDED.quantity <= $5::int
+RETURNING id, condition, quantity, updated_at, (xmax = 0)::boolean AS inserted
+`
+
+type AddCollectionItemParams struct {
+	UserID        uuid.UUID
+	CardVariantID int64
+	Condition     string
+	Quantity      int32
+	MaxQuantity   int32
+}
+
+type AddCollectionItemRow struct {
+	ID        int64
+	Condition string
+	Quantity  int32
+	UpdatedAt time.Time
+	Inserted  bool
+}
+
+// 같은 변형·상태 등급이 있으면 수량을 더한다 (#10 Q4). 더한 수량이 max_quantity 를 넘으면 바꾸지 않고 행이 없다.
+// xmax 가 0 이면 새로 넣은 행이다.
+func (q *Queries) AddCollectionItem(ctx context.Context, arg AddCollectionItemParams) (AddCollectionItemRow, error) {
+	row := q.db.QueryRow(ctx, addCollectionItem,
+		arg.UserID,
+		arg.CardVariantID,
+		arg.Condition,
+		arg.Quantity,
+		arg.MaxQuantity,
+	)
+	var i AddCollectionItemRow
+	err := row.Scan(
+		&i.ID,
+		&i.Condition,
+		&i.Quantity,
+		&i.UpdatedAt,
+		&i.Inserted,
+	)
+	return i, err
+}
+
 const createUser = `-- name: CreateUser :one
 
 INSERT INTO users (email, password_hash, display_name)
@@ -79,6 +126,55 @@ func (q *Queries) CreateUserTrade(ctx context.Context, arg CreateUserTradeParams
 	return i, err
 }
 
+const deleteCollectionItem = `-- name: DeleteCollectionItem :execrows
+DELETE FROM collection_items WHERE id = $1 AND user_id = $2
+`
+
+type DeleteCollectionItemParams struct {
+	ID     int64
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteCollectionItem(ctx context.Context, arg DeleteCollectionItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteCollectionItem, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const ensureDemoUser = `-- name: EnsureDemoUser :one
+INSERT INTO users (email, password_hash, display_name)
+VALUES ('demo@card-market.invalid', '!', '시연 사용자')
+ON CONFLICT (lower(email)) DO UPDATE SET email = users.email
+RETURNING id
+`
+
+// 로그인 없이 /me/* 를 쓰는 고정 사용자 (#10 Q1, DEMO_USER). 없으면 만들고 ID 를 준다.
+// 이메일은 쓰일 수 없는 도메인이고, 해시 자리의 '!' 는 어떤 비밀번호와도 맞지 않는다.
+func (q *Queries) EnsureDemoUser(ctx context.Context) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, ensureDemoUser)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getCardVariantID = `-- name: GetCardVariantID :one
+SELECT id FROM card_variants WHERE card_id = $1 AND variant = $2
+`
+
+type GetCardVariantIDParams struct {
+	CardID  int64
+	Variant string
+}
+
+func (q *Queries) GetCardVariantID(ctx context.Context, arg GetCardVariantIDParams) (int64, error) {
+	row := q.db.QueryRow(ctx, getCardVariantID, arg.CardID, arg.Variant)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getUserByEmail = `-- name: GetUserByEmail :one
 SELECT id, email, password_hash, display_name, role, created_at, updated_at FROM users WHERE lower(email) = lower($1)
 `
@@ -131,38 +227,47 @@ func (q *Queries) ListCollectionItems(ctx context.Context, userID uuid.UUID) ([]
 	return items, nil
 }
 
-const upsertCollectionItem = `-- name: UpsertCollectionItem :one
-INSERT INTO collection_items (user_id, card_variant_id, condition, quantity)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (user_id, card_variant_id, condition) DO UPDATE
-SET quantity = EXCLUDED.quantity,
+const updateCollectionItem = `-- name: UpdateCollectionItem :one
+UPDATE collection_items i
+SET quantity = coalesce($1, i.quantity),
+    condition = coalesce($2, i.condition),
     updated_at = now()
-RETURNING id, user_id, card_variant_id, condition, quantity, created_at, updated_at
+FROM card_variants v
+WHERE i.id = $3 AND i.user_id = $4 AND v.id = i.card_variant_id
+RETURNING i.id, v.card_id, v.variant, i.condition, i.quantity, i.updated_at
 `
 
-type UpsertCollectionItemParams struct {
-	UserID        uuid.UUID
-	CardVariantID int64
-	Condition     string
-	Quantity      int32
+type UpdateCollectionItemParams struct {
+	Quantity  *int32
+	Condition *string
+	ID        int64
+	UserID    uuid.UUID
 }
 
-// 같은 변형·상태 등급이면 수량을 새 값으로 바꾼다.
-func (q *Queries) UpsertCollectionItem(ctx context.Context, arg UpsertCollectionItemParams) (CollectionItem, error) {
-	row := q.db.QueryRow(ctx, upsertCollectionItem,
-		arg.UserID,
-		arg.CardVariantID,
-		arg.Condition,
+type UpdateCollectionItemRow struct {
+	ID        int64
+	CardID    int64
+	Variant   string
+	Condition string
+	Quantity  int32
+	UpdatedAt time.Time
+}
+
+// NULL 인 값은 그대로 둔다. 남의 항목이면 행이 없다.
+func (q *Queries) UpdateCollectionItem(ctx context.Context, arg UpdateCollectionItemParams) (UpdateCollectionItemRow, error) {
+	row := q.db.QueryRow(ctx, updateCollectionItem,
 		arg.Quantity,
+		arg.Condition,
+		arg.ID,
+		arg.UserID,
 	)
-	var i CollectionItem
+	var i UpdateCollectionItemRow
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
-		&i.CardVariantID,
+		&i.CardID,
+		&i.Variant,
 		&i.Condition,
 		&i.Quantity,
-		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
 	return i, err

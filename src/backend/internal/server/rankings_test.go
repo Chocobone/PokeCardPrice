@@ -125,7 +125,7 @@ func TestMoversNoData(t *testing.T) {
 }
 
 func TestMoversValidation(t *testing.T) {
-	h := New(fakeDB{}, nil) // 검증 오류는 DB 에 닿기 전에 반환된다
+	h := New(fakeDB{}, nil, Options{}) // 검증 오류는 DB 에 닿기 전에 반환된다
 	for _, p := range []string{
 		"direction=up",
 		"period=90d&direction=up",

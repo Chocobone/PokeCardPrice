@@ -19,13 +19,13 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// New 는 API 라우터를 반환한다. q 는 카드 API 가 쓰는 쿼리이다 (읽기 전용).
-func New(db Pinger, q *dbq.Queries) http.Handler {
-	return newRouter(db, q, time.Now)
+// New 는 API 라우터를 반환한다. 카드 API 는 읽기만 하고, /me/* 는 opt.UserID 가 있을 때만 등록한다.
+func New(db Pinger, q *dbq.Queries, opt Options) http.Handler {
+	return newRouter(db, q, opt, time.Now)
 }
 
 // newRouter 는 New 와 같고, 시세 기간 계산에 쓸 현재 시각을 바꿀 수 있다 (테스트용).
-func newRouter(db Pinger, q *dbq.Queries, now func() time.Time) http.Handler {
+func newRouter(db Pinger, q *dbq.Queries, opt Options, now func() time.Time) http.Handler {
 	e := echo.New()
 	e.HTTPErrorHandler = errorHandler
 	e.Use(middleware.RequestLogger())
@@ -38,6 +38,15 @@ func newRouter(db Pinger, q *dbq.Queries, now func() time.Time) http.Handler {
 	e.GET("/cards/:id", h.detail)
 	e.GET("/cards/:id/prices", h.prices)
 	e.GET("/rankings/movers", h.movers)
+
+	if opt.UserID != nil {
+		// 그룹에 미들웨어를 걸면 허용하지 않는 메서드가 405 가 아니라 404 가 되어, 라우트마다 건다.
+		me := []echo.MiddlewareFunc{rejectCrossOrigin(), fixedUser(*opt.UserID)}
+		ch := &collectionHandlers{q: q}
+		e.POST("/me/collection", ch.add, me...)
+		e.PATCH("/me/collection/:id", ch.update, me...)
+		e.DELETE("/me/collection/:id", ch.remove, me...)
+	}
 	return e
 }
 
