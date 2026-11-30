@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import AppFooter from '@/components/layout/AppFooter.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
+import { useCollectionStore } from '@/stores/collection'
+
+// 컬렉션을 쓸 수 있는 서버인지 한 번 확인한다. 화면은 기다리지 않는다.
+void useCollectionStore().probe()
 </script>
 
 <template>
