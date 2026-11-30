@@ -41,6 +41,8 @@ export interface CardSummary {
   set: SetRef
   /** TCGdex 이미지 기본 주소. 화면에서 "/low.webp" 등을 붙인다. 없으면 null */
   imageUrl: string | null
+  /** imageUrl 이 연결된 일본판 카드의 사진이면 true (한글판만) */
+  imageFromJa: boolean
   /** 일본판 카드에 한글판이 있는지 */
   hasKoEdition: boolean
   /** 첫 도감 번호의 한글 종 이름. 트레이너스·에너지는 null */

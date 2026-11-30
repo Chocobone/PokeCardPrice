@@ -29,9 +29,24 @@ type CardSummary struct {
 	LocalID       string  `json:"localId"`
 	Set           SetRef  `json:"set"`
 	ImageURL      *string `json:"imageUrl"`
+	ImageFromJa   bool    `json:"imageFromJa"`
 	HasKoEdition  bool    `json:"hasKoEdition"`
 	SpeciesNameKo *string `json:"speciesNameKo"`
 	Price         *Price  `json:"price"`
+}
+
+// Image 는 화면에 보여 줄 카드 사진이다. FromJa 는 연결된 일본판 카드의 사진인지이다 (한글판만).
+type Image struct {
+	URL    *string
+	FromJa bool
+}
+
+// PickImageURL 은 카드 자신의 사진 주소를 고른다 (#20): API 가 준 주소 → 직접 확인한 주소.
+func PickImageURL(api, found *string) *string {
+	if api != nil {
+		return api
+	}
+	return found
 }
 
 // Page 는 쪽 넘김 응답이다.

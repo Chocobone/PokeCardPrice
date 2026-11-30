@@ -76,7 +76,7 @@ func (h *cardHandlers) search(c *echo.Context) error {
 	for i, r := range rows {
 		cards[i] = summaryInput{
 			ID: r.ID, Language: r.Language, TcgdexID: r.TcgdexID, Name: r.Name, LocalID: r.LocalID,
-			SetTcgdexID: r.SetTcgdexID, SetName: r.SetName, ImageURL: r.ImageUrl,
+			SetTcgdexID: r.SetTcgdexID, SetName: r.SetName, ImageURL: api.PickImageURL(r.ImageUrl, r.FoundImageUrl),
 			HasKoEdition: r.HasKoEdition, SpeciesNameKo: r.SpeciesNameKo,
 		}
 	}
@@ -121,7 +121,7 @@ type summaryInput struct {
 	LocalID       string
 	SetTcgdexID   string
 	SetName       string
-	ImageURL      *string
+	ImageURL      *string // 카드 자신의 사진. 한글판의 일본판 사진은 summaries 가 채운다
 	HasKoEdition  bool
 	SpeciesNameKo *string
 }
@@ -136,15 +136,48 @@ func (h *cardHandlers) summaries(ctx context.Context, cards []summaryInput) ([]a
 	if err != nil {
 		return nil, err
 	}
+	images, err := h.images(ctx, cards)
+	if err != nil {
+		return nil, err
+	}
 	for i, cd := range cards {
 		items[i] = api.CardSummary{
 			ID: cd.ID, Language: cd.Language, TcgdexID: cd.TcgdexID, Name: cd.Name, LocalID: cd.LocalID,
 			Set:      api.SetRef{TcgdexID: cd.SetTcgdexID, Name: cd.SetName},
-			ImageURL: cd.ImageURL, HasKoEdition: cd.HasKoEdition, SpeciesNameKo: cd.SpeciesNameKo,
+			ImageURL: images[i].URL, ImageFromJa: images[i].FromJa, HasKoEdition: cd.HasKoEdition, SpeciesNameKo: cd.SpeciesNameKo,
 			Price: api.PickRepresentative(cd.Language, prices[cd.ID]),
 		}
 	}
 	return items, nil
+}
+
+// images 는 보여 줄 사진을 입력 순서대로 고른다. 사진이 없는 한글판은 연결된 일본판의 사진을 쓴다 (#20).
+func (h *cardHandlers) images(ctx context.Context, cards []summaryInput) ([]api.Image, error) {
+	out := make([]api.Image, len(cards))
+	var need []int64
+	for i, cd := range cards {
+		out[i].URL = cd.ImageURL
+		if cd.ImageURL == nil && cd.Language == "ko" {
+			need = append(need, cd.ID)
+		}
+	}
+	if len(need) == 0 {
+		return out, nil
+	}
+	rows, err := h.q.ListLinkedJaImages(ctx, need)
+	if err != nil {
+		return nil, fmt.Errorf("linked ja images: %w", err)
+	}
+	ja := make(map[int64]*string, len(rows))
+	for _, r := range rows {
+		ja[r.CardID] = api.PickImageURL(r.ImageUrl, r.FoundImageUrl)
+	}
+	for i, cd := range cards {
+		if u := ja[cd.ID]; u != nil {
+			out[i] = api.Image{URL: u, FromJa: true}
+		}
+	}
+	return out, nil
 }
 
 func cardIDs(cards []summaryInput) []int64 {

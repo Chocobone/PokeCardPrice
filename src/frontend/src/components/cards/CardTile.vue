@@ -23,6 +23,7 @@ const species = computed(() => {
     >
       <CardImage
         :image-url="card.imageUrl"
+        :from-ja="card.imageFromJa"
         :alt="card.name"
       />
       <span class="body">

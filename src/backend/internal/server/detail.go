@@ -66,7 +66,7 @@ func (h *cardHandlers) detail(c *echo.Context) error {
 	for i, r := range linkedRows {
 		linkedIn[i] = summaryInput{
 			ID: r.ID, Language: r.Language, TcgdexID: r.TcgdexID, Name: r.Name, LocalID: r.LocalID,
-			SetTcgdexID: r.SetTcgdexID, SetName: r.SetName, ImageURL: r.ImageUrl,
+			SetTcgdexID: r.SetTcgdexID, SetName: r.SetName, ImageURL: api.PickImageURL(r.ImageUrl, r.FoundImageUrl),
 			HasKoEdition: r.HasKoEdition, SpeciesNameKo: r.SpeciesNameKo,
 		}
 	}
@@ -100,13 +100,19 @@ func (h *cardHandlers) detail(c *echo.Context) error {
 	if dexIDs == nil {
 		dexIDs = []int32{}
 	}
+	images, err := h.images(ctx, []summaryInput{{
+		ID: card.ID, Language: card.Language, ImageURL: api.PickImageURL(card.ImageUrl, card.FoundImageUrl),
+	}})
+	if err != nil {
+		return err
+	}
 	return c.JSON(http.StatusOK, api.CardDetail{
 		ID: card.ID, Language: card.Language, TcgdexID: card.TcgdexID, Name: card.Name, LocalID: card.LocalID,
 		Set: api.SetDetail{
 			TcgdexID: card.SetTcgdexID, Name: card.SetName, ReleaseDate: releaseDate,
 			LogoURL: card.SetLogoUrl, CardCount: card.SetCardCount,
 		},
-		ImageURL: card.ImageUrl, HasKoEdition: card.HasKoEdition, SpeciesNameKo: card.SpeciesNameKo,
+		ImageURL: images[0].URL, ImageFromJa: images[0].FromJa, HasKoEdition: card.HasKoEdition, SpeciesNameKo: card.SpeciesNameKo,
 		Price:  api.PickRepresentative(card.Language, cardPrices),
 		Rarity: card.Rarity, DexIDs: dexIDs, Linked: linked, Variants: vps,
 	})

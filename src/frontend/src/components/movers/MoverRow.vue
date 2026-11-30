@@ -20,6 +20,7 @@ const dir = computed(() => changeDirection(props.mover.changeRate))
       <CardImage
         class="thumb"
         :image-url="mover.card.imageUrl"
+        :from-ja="mover.card.imageFromJa"
         :alt="mover.card.name"
       />
       <span class="info">

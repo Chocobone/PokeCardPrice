@@ -3,7 +3,7 @@
 // 추출 방법: mydocs/tech/api_contract.md "목업 데이터" 절. 가격은 handlers.ts 가 임의로 만든다.
 import type { CardSummary } from '../types'
 
-export type MockCard = Omit<CardSummary, 'price'>
+export type MockCard = Omit<CardSummary, 'price' | 'imageFromJa'>
 
 export const MOCK_CARDS: MockCard[] = [
   {id: 16946,language: "en",tcgdexId: "sv03.5-001",name: "Bulbasaur",localId: "001",set: {tcgdexId: "sv03.5",name: "151"},imageUrl: "https://assets.tcgdex.net/en/sv/sv03.5/001",hasKoEdition: false,speciesNameKo: "이상해씨"},

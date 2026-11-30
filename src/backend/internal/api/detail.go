@@ -31,6 +31,7 @@ type CardDetail struct {
 	LocalID       string          `json:"localId"`
 	Set           SetDetail       `json:"set"`
 	ImageURL      *string         `json:"imageUrl"`
+	ImageFromJa   bool            `json:"imageFromJa"`
 	HasKoEdition  bool            `json:"hasKoEdition"`
 	SpeciesNameKo *string         `json:"speciesNameKo"`
 	Price         *Price          `json:"price"`

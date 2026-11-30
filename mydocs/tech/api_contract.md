@@ -132,6 +132,8 @@ interface CardSummary {
   localId: string               // "025"
   set: { tcgdexId: string; name: string }
   imageUrl: string | null       // TCGdex 기본 주소. 화면이 "/low.webp"·"/high.webp" 를 붙인다
+                                // API 주소 → 직접 확인한 주소 → (한글판만) 연결된 일본판의 주소 순 (#20)
+  imageFromJa: boolean          // imageUrl 이 연결된 일본판 카드의 사진이면 true. 화면은 "일본판 이미지"로 표기한다
   hasKoEdition: boolean         // 일본판 카드에 한글판이 있는지 (#5 규칙)
   speciesNameKo: string | null  // 첫 도감 번호의 한글 종 이름. 트레이너스·에너지는 null
   price: Price | null           // 대표가 (2절). 시세가 없으면 null
