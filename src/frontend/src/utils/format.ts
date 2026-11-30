@@ -62,6 +62,19 @@ export function formatKrw(krw: string | null | undefined): string | null {
   return Number.isFinite(n) ? krwFormat.format(n) : null
 }
 
+const krwChangeFormat = new Intl.NumberFormat('ko-KR', {
+  style: 'currency',
+  currency: 'KRW',
+  maximumFractionDigits: 0,
+  signDisplay: 'exceptZero',
+})
+
+/** 원화 증감 "1644" → "+₩1,644", "-231" → "-₩231" */
+export function formatKrwChange(krw: string): string {
+  const n = Number(krw)
+  return Number.isFinite(n) ? krwChangeFormat.format(n) : krw
+}
+
 /** 소스 통화 금액 + 통화 → "$12.30" (요약 평균·최저·최고처럼 Price 가 아닌 금액용). */
 export function formatAmount(amount: string, currency: Currency): string {
   const n = Number(amount)
