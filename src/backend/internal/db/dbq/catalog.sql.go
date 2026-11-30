@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+const clearExcludedImages = `-- name: ClearExcludedImages :execrows
+UPDATE cards c
+SET found_image_url = NULL
+FROM sets s
+WHERE s.id = c.set_id
+  AND c.found_image_url IS NOT NULL
+  AND c.language || '/' || s.tcgdex_id || '/' || c.local_id = ANY($1::text[])
+`
+
+// 제외 목록(언어/세트/번호)에 있는 카드의 찾은 주소를 비운다 (#20). API 주소는 건드리지 않는다.
+func (q *Queries) ClearExcludedImages(ctx context.Context, keys []string) (int64, error) {
+	result, err := q.db.Exec(ctx, clearExcludedImages, keys)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteStaleAutoCardLinks = `-- name: DeleteStaleAutoCardLinks :execrows
 DELETE FROM card_links l
 USING cards ko
@@ -38,7 +56,7 @@ func (q *Queries) DeleteStaleAutoCardLinks(ctx context.Context) (int64, error) {
 }
 
 const getCard = `-- name: GetCard :one
-SELECT id, set_id, language, tcgdex_id, local_id, name, rarity, image_url, dex_ids, has_ko_edition, created_at, updated_at FROM cards WHERE id = $1
+SELECT id, set_id, language, tcgdex_id, local_id, name, rarity, image_url, dex_ids, has_ko_edition, created_at, updated_at, found_image_url, image_checked_at FROM cards WHERE id = $1
 `
 
 func (q *Queries) GetCard(ctx context.Context, id int64) (Card, error) {
@@ -57,6 +75,8 @@ func (q *Queries) GetCard(ctx context.Context, id int64) (Card, error) {
 		&i.HasKoEdition,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FoundImageUrl,
+		&i.ImageCheckedAt,
 	)
 	return i, err
 }
@@ -152,7 +172,7 @@ func (q *Queries) ListCardVariants(ctx context.Context, cardID int64) ([]CardVar
 }
 
 const listCardsByKoSpeciesName = `-- name: ListCardsByKoSpeciesName :many
-SELECT c.id, c.set_id, c.language, c.tcgdex_id, c.local_id, c.name, c.rarity, c.image_url, c.dex_ids, c.has_ko_edition, c.created_at, c.updated_at
+SELECT c.id, c.set_id, c.language, c.tcgdex_id, c.local_id, c.name, c.rarity, c.image_url, c.dex_ids, c.has_ko_edition, c.created_at, c.updated_at, c.found_image_url, c.image_checked_at
 FROM pokemon_species p
 JOIN cards c ON c.dex_ids @> ARRAY[p.dex_id]
 WHERE p.name_ko = $1
@@ -182,6 +202,76 @@ func (q *Queries) ListCardsByKoSpeciesName(ctx context.Context, nameKo *string) 
 			&i.HasKoEdition,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.FoundImageUrl,
+			&i.ImageCheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCardsForImageCheck = `-- name: ListCardsForImageCheck :many
+SELECT c.id, c.language, c.tcgdex_id, c.local_id, s.tcgdex_id AS set_tcgdex_id
+FROM cards c
+JOIN sets s ON s.id = c.set_id
+WHERE c.id IN (
+  SELECT c1.id FROM cards c1 JOIN sets s1 ON s1.id = c1.set_id
+  WHERE c1.image_url IS NULL AND c1.image_checked_at IS NULL
+    AND c1.language = ANY($1::text[])
+    AND (cardinality($2::text[]) = 0 OR s1.tcgdex_id = ANY($2::text[]))
+  UNION ALL
+  (SELECT c2.id FROM cards c2 JOIN sets s2 ON s2.id = c2.set_id
+   WHERE c2.image_url IS NULL AND c2.image_checked_at < $3::timestamptz
+     AND c2.language = ANY($1::text[])
+     AND (cardinality($2::text[]) = 0 OR s2.tcgdex_id = ANY($2::text[]))
+   ORDER BY c2.image_checked_at, c2.id
+   LIMIT $4)
+)
+ORDER BY (c.image_checked_at IS NOT NULL), c.language, s.tcgdex_id, c.id
+`
+
+type ListCardsForImageCheckParams struct {
+	Languages     []string
+	SetIds        []string
+	RecheckBefore time.Time
+	RecheckLimit  int32
+}
+
+type ListCardsForImageCheckRow struct {
+	ID          int64
+	Language    string
+	TcgdexID    string
+	LocalID     string
+	SetTcgdexID string
+}
+
+// 사진을 확인할 카드 (#20). API 가 주소를 주지 않은 카드 중 아직 확인하지 않은 것 전부와,
+// 확인한 지 오래된 것을 오래된 순으로 recheck_limit 장까지. set_ids 가 비면 모든 세트이다.
+func (q *Queries) ListCardsForImageCheck(ctx context.Context, arg ListCardsForImageCheckParams) ([]ListCardsForImageCheckRow, error) {
+	rows, err := q.db.Query(ctx, listCardsForImageCheck,
+		arg.Languages,
+		arg.SetIds,
+		arg.RecheckBefore,
+		arg.RecheckLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCardsForImageCheckRow
+	for rows.Next() {
+		var i ListCardsForImageCheckRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Language,
+			&i.TcgdexID,
+			&i.LocalID,
+			&i.SetTcgdexID,
 		); err != nil {
 			return nil, err
 		}
@@ -222,6 +312,35 @@ func (q *Queries) ListUnlinkedKoCards(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const setCardImageCheck = `-- name: SetCardImageCheck :execrows
+UPDATE cards
+SET found_image_url = $1,
+    image_checked_at = $2::timestamptz
+WHERE id = $3 AND local_id = $4 AND image_url IS NULL
+`
+
+type SetCardImageCheckParams struct {
+	FoundImageUrl *string
+	CheckedAt     time.Time
+	ID            int64
+	LocalID       string
+}
+
+// 사진 확인 결과를 저장한다 (#20). 확인하는 동안 API 주소가 생기거나 번호가 바뀐 카드는 건드리지 않는다.
+// 카드 정보가 바뀐 것이 아니므로 updated_at 은 그대로 둔다.
+func (q *Queries) SetCardImageCheck(ctx context.Context, arg SetCardImageCheckParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setCardImageCheck,
+		arg.FoundImageUrl,
+		arg.CheckedAt,
+		arg.ID,
+		arg.LocalID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setHasKoEdition = `-- name: SetHasKoEdition :execrows
 UPDATE cards c
 SET has_ko_edition = x.flag,
@@ -253,6 +372,8 @@ UPDATE cards
 SET local_id = $1,
     name = $2,
     image_url = $3,
+    found_image_url = CASE WHEN local_id = $1 THEN found_image_url END,
+    image_checked_at = CASE WHEN local_id = $1 THEN image_checked_at END,
     updated_at = now()
 WHERE language = $4
   AND tcgdex_id = $5
@@ -321,6 +442,8 @@ SET set_id = EXCLUDED.set_id,
     rarity = EXCLUDED.rarity,
     image_url = EXCLUDED.image_url,
     dex_ids = EXCLUDED.dex_ids,
+    found_image_url = CASE WHEN cards.set_id = EXCLUDED.set_id AND cards.local_id = EXCLUDED.local_id THEN cards.found_image_url END,
+    image_checked_at = CASE WHEN cards.set_id = EXCLUDED.set_id AND cards.local_id = EXCLUDED.local_id THEN cards.image_checked_at END,
     updated_at = now()
 RETURNING id
 `
@@ -337,6 +460,7 @@ type UpsertCardParams struct {
 }
 
 // has_ko_edition 은 한글판 연결 작업이 따로 갱신하므로 여기서 바꾸지 않는다.
+// 세트·번호가 바뀌면 예전 번호로 확인한 사진(#20)을 비운다. 다음 실행에서 다시 확인한다.
 func (q *Queries) UpsertCard(ctx context.Context, arg UpsertCardParams) (int64, error) {
 	row := q.db.QueryRow(ctx, upsertCard,
 		arg.SetID,

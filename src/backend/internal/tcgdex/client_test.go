@@ -339,3 +339,57 @@ func TestTCGPlayerPricing(t *testing.T) {
 		}
 	}
 }
+
+func TestImageURL(t *testing.T) {
+	c := New()
+	if got := c.ImageURL("ja", "SV", "SV4K", "001"); got != "https://assets.tcgdex.net/ja/SV/SV4K/001" {
+		t.Errorf("ImageURL = %s", got)
+	}
+	if got := c.ImageURL("en", "ex", "exu", "%3F"); got != "https://assets.tcgdex.net/en/ex/exu/%253F" {
+		t.Errorf("ImageURL(특수 문자) = %s", got)
+	}
+}
+
+func TestHasImage(t *testing.T) {
+	var calls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("HEAD /ok/low.webp", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/webp")
+	})
+	mux.HandleFunc("HEAD /html/low.webp", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+	})
+	mux.HandleFunc("HEAD /forbidden/low.webp", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+	mux.HandleFunc("HEAD /flaky/low.webp", func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "image/webp")
+	})
+	mux.HandleFunc("HEAD /down/low.webp", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := newTestClient(srv)
+	for _, tc := range []struct {
+		path    string
+		want    bool
+		wantErr bool
+	}{
+		{"/ok", true, false},
+		{"/missing", false, false},
+		{"/flaky", true, false},
+		{"/html", false, true},
+		{"/forbidden", false, true},
+		{"/down", false, true},
+	} {
+		got, err := c.HasImage(context.Background(), srv.URL+tc.path)
+		if got != tc.want || (err != nil) != tc.wantErr {
+			t.Errorf("%s: got=%v err=%v", tc.path, got, err)
+		}
+	}
+}

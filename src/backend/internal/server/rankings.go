@@ -81,7 +81,7 @@ func (h *cardHandlers) movers(c *echo.Context) error {
 	for i, r := range rows {
 		cards[i] = summaryInput{
 			ID: r.CardID, Language: r.Language, TcgdexID: r.TcgdexID, Name: r.Name, LocalID: r.LocalID,
-			SetTcgdexID: r.SetTcgdexID, SetName: r.SetName, ImageURL: r.ImageUrl,
+			SetTcgdexID: r.SetTcgdexID, SetName: r.SetName, ImageURL: api.PickImageURL(r.ImageUrl, r.FoundImageUrl),
 			HasKoEdition: r.HasKoEdition, SpeciesNameKo: r.SpeciesNameKo,
 		}
 	}

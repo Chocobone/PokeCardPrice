@@ -20,7 +20,8 @@ cand AS (
   UNION SELECT c3.id FROM cards c3, k WHERE k.num <> '' AND ltrim(c3.local_id, '0') = k.num
   UNION SELECT c4.id FROM cards c4, k WHERE c4.dex_ids && k.dex
 )
-SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.image_url, c.has_ko_edition,
+SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
        s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, p.name_ko AS species_name_ko,
        count(*) OVER () AS total
 FROM cand
@@ -78,7 +79,8 @@ ORDER BY v.card_id, v.id, src.id;
 
 -- name: GetCardDetail :one
 -- 카드 상세 (#8 GET /cards/{id}). 종 이름은 첫 도감 번호 기준이다.
-SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.rarity, c.image_url, c.dex_ids, c.has_ko_edition,
+SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.rarity, c.dex_ids, c.has_ko_edition,
+       c.image_url, c.found_image_url,
        s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, s.release_date AS set_release_date,
        s.logo_url AS set_logo_url, s.card_count AS set_card_count,
        p.name_ko AS species_name_ko
@@ -89,7 +91,8 @@ WHERE c.id = @id;
 
 -- name: ListLinkedCards :many
 -- 한글판 ↔ 일본판 연결 카드 (card_links 양방향). 한글판이면 일본판, 일본판이면 한글판들이다.
-SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.image_url, c.has_ko_edition,
+SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
        s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, p.name_ko AS species_name_ko
 FROM card_links l
 JOIN cards c ON c.id = CASE WHEN l.card_id = @card_id THEN l.linked_card_id ELSE l.card_id END
@@ -97,6 +100,15 @@ JOIN sets s ON s.id = c.set_id
 LEFT JOIN pokemon_species p ON p.dex_id = c.dex_ids[1]
 WHERE l.card_id = @card_id OR l.linked_card_id = @card_id
 ORDER BY c.language, s.release_date DESC NULLS LAST, c.tcgdex_id;
+
+-- name: ListLinkedJaImages :many
+-- 한글판 카드들에 연결된 일본판의 사진 주소 (#20). 사진이 없는 한글판에만 쓴다.
+-- 검색 쿼리에 결합하면 20% 넘게 느려져 따로 읽는다 (mydocs/working/task_m100_20_stage3.md).
+SELECT l.card_id, j.image_url, j.found_image_url
+FROM card_links l
+JOIN cards j ON j.id = l.linked_card_id AND j.language = 'ja'
+WHERE l.card_id = ANY(@card_ids::bigint[])
+  AND (j.image_url IS NOT NULL OR j.found_image_url IS NOT NULL);
 
 -- name: ListCardPriceHistory :many
 -- 카드의 모든 변형 × 판매가 소스의 기간 추이와 직전 환율 (#8 GET /cards/{id}/prices).
@@ -155,7 +167,8 @@ WITH cur AS MATERIALIZED (
 )
 SELECT top.card_id, top.card_variant_id, v.variant, top.cur_price, top.prev_price,
        cp.source_updated_at AS cur_updated_at, pp.source_updated_at AS prev_updated_at,
-       c.language, c.tcgdex_id, c.name, c.local_id, c.image_url, c.has_ko_edition,
+       c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
        s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, sp.name_ko AS species_name_ko
 FROM top
 JOIN card_variants v ON v.id = top.card_variant_id

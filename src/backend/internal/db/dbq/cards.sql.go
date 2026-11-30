@@ -13,7 +13,8 @@ import (
 )
 
 const getCardDetail = `-- name: GetCardDetail :one
-SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.rarity, c.image_url, c.dex_ids, c.has_ko_edition,
+SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.rarity, c.dex_ids, c.has_ko_edition,
+       c.image_url, c.found_image_url,
        s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, s.release_date AS set_release_date,
        s.logo_url AS set_logo_url, s.card_count AS set_card_count,
        p.name_ko AS species_name_ko
@@ -30,9 +31,10 @@ type GetCardDetailRow struct {
 	Name           string
 	LocalID        string
 	Rarity         *string
-	ImageUrl       *string
 	DexIds         []int32
 	HasKoEdition   bool
+	ImageUrl       *string
+	FoundImageUrl  *string
 	SetTcgdexID    string
 	SetName        string
 	SetReleaseDate *time.Time
@@ -52,9 +54,10 @@ func (q *Queries) GetCardDetail(ctx context.Context, id int64) (GetCardDetailRow
 		&i.Name,
 		&i.LocalID,
 		&i.Rarity,
-		&i.ImageUrl,
 		&i.DexIds,
 		&i.HasKoEdition,
+		&i.ImageUrl,
+		&i.FoundImageUrl,
 		&i.SetTcgdexID,
 		&i.SetName,
 		&i.SetReleaseDate,
@@ -236,7 +239,8 @@ func (q *Queries) ListLatestPrices(ctx context.Context, arg ListLatestPricesPara
 }
 
 const listLinkedCards = `-- name: ListLinkedCards :many
-SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.image_url, c.has_ko_edition,
+SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
        s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, p.name_ko AS species_name_ko
 FROM card_links l
 JOIN cards c ON c.id = CASE WHEN l.card_id = $1 THEN l.linked_card_id ELSE l.card_id END
@@ -252,8 +256,9 @@ type ListLinkedCardsRow struct {
 	TcgdexID      string
 	Name          string
 	LocalID       string
-	ImageUrl      *string
 	HasKoEdition  bool
+	ImageUrl      *string
+	FoundImageUrl *string
 	SetTcgdexID   string
 	SetName       string
 	SpeciesNameKo *string
@@ -275,12 +280,49 @@ func (q *Queries) ListLinkedCards(ctx context.Context, cardID int64) ([]ListLink
 			&i.TcgdexID,
 			&i.Name,
 			&i.LocalID,
-			&i.ImageUrl,
 			&i.HasKoEdition,
+			&i.ImageUrl,
+			&i.FoundImageUrl,
 			&i.SetTcgdexID,
 			&i.SetName,
 			&i.SpeciesNameKo,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLinkedJaImages = `-- name: ListLinkedJaImages :many
+SELECT l.card_id, j.image_url, j.found_image_url
+FROM card_links l
+JOIN cards j ON j.id = l.linked_card_id AND j.language = 'ja'
+WHERE l.card_id = ANY($1::bigint[])
+  AND (j.image_url IS NOT NULL OR j.found_image_url IS NOT NULL)
+`
+
+type ListLinkedJaImagesRow struct {
+	CardID        int64
+	ImageUrl      *string
+	FoundImageUrl *string
+}
+
+// 한글판 카드들에 연결된 일본판의 사진 주소 (#20). 사진이 없는 한글판에만 쓴다.
+// 검색 쿼리에 결합하면 20% 넘게 느려져 따로 읽는다 (mydocs/working/task_m100_20_stage3.md).
+func (q *Queries) ListLinkedJaImages(ctx context.Context, cardIds []int64) ([]ListLinkedJaImagesRow, error) {
+	rows, err := q.db.Query(ctx, listLinkedJaImages, cardIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLinkedJaImagesRow
+	for rows.Next() {
+		var i ListLinkedJaImagesRow
+		if err := rows.Scan(&i.CardID, &i.ImageUrl, &i.FoundImageUrl); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -316,7 +358,8 @@ WITH cur AS MATERIALIZED (
 )
 SELECT top.card_id, top.card_variant_id, v.variant, top.cur_price, top.prev_price,
        cp.source_updated_at AS cur_updated_at, pp.source_updated_at AS prev_updated_at,
-       c.language, c.tcgdex_id, c.name, c.local_id, c.image_url, c.has_ko_edition,
+       c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
        s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, sp.name_ko AS species_name_ko
 FROM top
 JOIN card_variants v ON v.id = top.card_variant_id
@@ -349,8 +392,9 @@ type ListMoversRow struct {
 	TcgdexID      string
 	Name          string
 	LocalID       string
-	ImageUrl      *string
 	HasKoEdition  bool
+	ImageUrl      *string
+	FoundImageUrl *string
 	SetTcgdexID   string
 	SetName       string
 	SpeciesNameKo *string
@@ -387,8 +431,9 @@ func (q *Queries) ListMovers(ctx context.Context, arg ListMoversParams) ([]ListM
 			&i.TcgdexID,
 			&i.Name,
 			&i.LocalID,
-			&i.ImageUrl,
 			&i.HasKoEdition,
+			&i.ImageUrl,
+			&i.FoundImageUrl,
 			&i.SetTcgdexID,
 			&i.SetName,
 			&i.SpeciesNameKo,
@@ -418,7 +463,8 @@ cand AS (
   UNION SELECT c3.id FROM cards c3, k WHERE k.num <> '' AND ltrim(c3.local_id, '0') = k.num
   UNION SELECT c4.id FROM cards c4, k WHERE c4.dex_ids && k.dex
 )
-SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.image_url, c.has_ko_edition,
+SELECT c.id, c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
        s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, p.name_ko AS species_name_ko,
        count(*) OVER () AS total
 FROM cand
@@ -462,8 +508,9 @@ type SearchCardsRow struct {
 	TcgdexID      string
 	Name          string
 	LocalID       string
-	ImageUrl      *string
 	HasKoEdition  bool
+	ImageUrl      *string
+	FoundImageUrl *string
 	SetTcgdexID   string
 	SetName       string
 	SpeciesNameKo *string
@@ -500,8 +547,9 @@ func (q *Queries) SearchCards(ctx context.Context, arg SearchCardsParams) ([]Sea
 			&i.TcgdexID,
 			&i.Name,
 			&i.LocalID,
-			&i.ImageUrl,
 			&i.HasKoEdition,
+			&i.ImageUrl,
+			&i.FoundImageUrl,
 			&i.SetTcgdexID,
 			&i.SetName,
 			&i.SpeciesNameKo,

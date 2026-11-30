@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -22,6 +23,8 @@ import (
 const (
 	// DefaultBaseURL 은 TCGdex REST API v2 주소이다.
 	DefaultBaseURL = "https://api.tcgdex.net/v2"
+	// DefaultAssetsURL 은 TCGdex 이미지 서버 주소이다.
+	DefaultAssetsURL = "https://assets.tcgdex.net"
 	// DefaultUserAgent 는 소스 운영자가 수집기를 구분할 수 있도록 보내는 전용 User-Agent 이다.
 	DefaultUserAgent = "PokeCardPrice-collector/0.1"
 	// DefaultMinInterval 은 요청 간 최소 간격이다 (Q1 결정, 2026-11-10).
@@ -38,6 +41,7 @@ var ErrNotFound = errors.New("tcgdex: not found")
 type Client struct {
 	hc          *http.Client
 	baseURL     string
+	assetsURL   string
 	userAgent   string
 	minInterval time.Duration
 	maxRetries  int
@@ -52,6 +56,9 @@ type Option func(*Client)
 
 // WithBaseURL 은 API 주소를 바꾼다 (테스트용).
 func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = u } }
+
+// WithAssetsURL 은 이미지 서버 주소를 바꾼다 (테스트용).
+func WithAssetsURL(u string) Option { return func(c *Client) { c.assetsURL = u } }
 
 // WithHTTPClient 는 HTTP 클라이언트를 바꾼다.
 func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
@@ -72,6 +79,7 @@ func New(opts ...Option) *Client {
 	c := &Client{
 		hc:          &http.Client{Timeout: 60 * time.Second},
 		baseURL:     DefaultBaseURL,
+		assetsURL:   DefaultAssetsURL,
 		userAgent:   DefaultUserAgent,
 		minInterval: DefaultMinInterval,
 		maxRetries:  3,
@@ -118,13 +126,49 @@ func (c *Client) GetCard(ctx context.Context, lang, id string) (*Card, error) {
 	return &out, nil
 }
 
-// get 은 path 를 GET 으로 호출해 JSON 을 out 에 담는다.
-// 네트워크 오류, 429, 5xx 만 재시도한다. 404 는 ErrNotFound 이다.
+// ImageURL 은 카드 이미지의 기본 주소(확장자 없음)를 조합한다. API 의 image 필드와 같은 형식이다.
+// 파일이 실제로 있는지는 HasImage 로 확인해야 한다.
+func (c *Client) ImageURL(lang, serie, set, localID string) string {
+	u := c.assetsURL
+	for _, p := range []string{lang, serie, set, localID} {
+		u += "/" + url.PathEscape(p)
+	}
+	return u
+}
+
+// HasImage 는 기본 주소 base 에 낮은 해상도 이미지 파일이 있는지 HEAD 로 확인한다.
+// 200 이면서 이미지 형식이면 참, 404 이면 거짓이다. 그 밖의 응답은 있고 없음을 알 수 없어 오류이다.
+func (c *Client) HasImage(ctx context.Context, base string) (bool, error) {
+	u := base + "/low.webp"
+	err := c.retry(ctx, u, func() (time.Duration, error) {
+		return c.do(ctx, http.MethodHead, u, "image/webp", func(resp *http.Response) error {
+			if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "image/") {
+				return fmt.Errorf("%s: 이미지가 아닌 응답 (Content-Type %q)", u, ct)
+			}
+			return nil
+		})
+	})
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// get 은 path 를 GET 으로 호출해 JSON 을 out 에 담는다. 404 는 ErrNotFound 이다.
 func (c *Client) get(ctx context.Context, path string, out any) error {
 	u := c.baseURL + path
+	return c.retry(ctx, u, func() (time.Duration, error) {
+		return c.do(ctx, http.MethodGet, u, "application/json", func(resp *http.Response) error {
+			return decodeJSON(ctx, u, resp.Body, out)
+		})
+	})
+}
+
+// retry 는 요청 한 번(once)을 보내고, 일시 오류(네트워크 오류, 429, 5xx)만 제한 횟수로 다시 보낸다.
+func (c *Client) retry(ctx context.Context, u string, once func() (time.Duration, error)) error {
 	var lastErr error
 	for attempt := 0; ; attempt++ {
-		retryAfter, err := c.do(ctx, u, out)
+		retryAfter, err := once()
 		if err == nil {
 			return nil
 		}
@@ -151,17 +195,18 @@ type retryableError struct{ err error }
 
 func (e *retryableError) Error() string { return e.err.Error() }
 
-// do 는 요청 한 번을 보낸다. 재시도할 오류는 *retryableError 로 감싸고, Retry-After 값을 함께 돌려준다.
-func (c *Client) do(ctx context.Context, u string, out any) (time.Duration, error) {
+// do 는 요청 한 번을 보내고 200 응답을 ok 에 넘긴다.
+// 재시도할 오류는 *retryableError 로 감싸고, Retry-After 값을 함께 돌려준다.
+func (c *Client) do(ctx context.Context, method, u, accept string, ok func(*http.Response) error) (time.Duration, error) {
 	if err := c.wait(ctx); err != nil {
 		return 0, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	req, err := http.NewRequestWithContext(ctx, method, u, nil)
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -174,20 +219,7 @@ func (c *Client) do(ctx context.Context, u string, out any) (time.Duration, erro
 
 	switch {
 	case resp.StatusCode == http.StatusOK:
-		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			if ctx.Err() != nil {
-				return 0, ctx.Err()
-			}
-			// JSON 형식·타입 오류는 다시 받아도 같으므로 재시도하지 않는다.
-			// 그 밖(본문을 읽다 끊김·시간 초과)은 전송 오류라 재시도한다.
-			var syntaxErr *json.SyntaxError
-			var typeErr *json.UnmarshalTypeError
-			if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
-				return 0, fmt.Errorf("%s: 응답 해석: %w", u, err)
-			}
-			return 0, &retryableError{fmt.Errorf("응답 본문 읽기: %w", err)}
-		}
-		return 0, nil
+		return 0, ok(resp)
 	case resp.StatusCode == http.StatusNotFound:
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return 0, fmt.Errorf("%s: %w", u, ErrNotFound)
@@ -198,6 +230,25 @@ func (c *Client) do(ctx context.Context, u string, out any) (time.Duration, erro
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return 0, fmt.Errorf("%s: HTTP %d", u, resp.StatusCode)
 	}
+}
+
+// decodeJSON 은 응답 본문을 out 에 담는다.
+// JSON 형식·타입 오류는 다시 받아도 같으므로 재시도하지 않는다.
+// 그 밖(본문을 읽다 끊김·시간 초과)은 전송 오류라 재시도한다.
+func decodeJSON(ctx context.Context, u string, body io.Reader, out any) error {
+	err := json.NewDecoder(body).Decode(out)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+		return fmt.Errorf("%s: 응답 해석: %w", u, err)
+	}
+	return &retryableError{fmt.Errorf("응답 본문 읽기: %w", err)}
 }
 
 // wait 는 이전 요청과 최소 간격이 지날 때까지 기다린다. 동시에 호출되어도 순서대로 간격을 나눠 갖는다.

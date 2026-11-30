@@ -31,7 +31,26 @@ var tcgcsvCategories = []struct {
 
 // manualGroupSets 는 이름 코드로 대응시킬 수 없는 그룹 → TCGdex 세트 ID 이다 (Q1 수동 대응표).
 // 확인한 그룹만 넣는다. 영어판은 방법 A 결과로 대응하므로 대부분 필요 없다.
-var manualGroupSets = map[int]string{}
+//
+// 연결은 번호만 대조하고 이름은 보지 않으므로, 번호가 같은 상품과 카드의 이름을 모두 대조한 그룹만 넣는다.
+// 다른 판(Base Set (Shadowless) 등)이나 초판·무제한판 가격이 나뉜 구판 일본 그룹은 번호가 맞아도 넣지 않는다.
+// 채택·제외 근거: mydocs/tech/price_collector.md "수동 대응표" (#20)
+var manualGroupSets = map[int]string{
+	// 영어판
+	1407: "bwp",   // Black and White Promos
+	1418: "basep", // WoTC Promo
+	2594: "sma",   // Hidden Fates: Shiny Vault
+	// 일본판
+	23693: "SM2p", // SM2+: Facing a New Trial
+	23695: "SM5p", // SM5+: Ultra Force
+	23707: "SM4p", // SM4+: GX Battle Boost
+	23779: "SV-P", // SV-P Promotional Cards
+	23793: "SVLS", // SV: Ceruledge ex Stellar Tera Type Starter Set
+	23794: "SVK",  // SV: Stellar Miracle Deck Build Box
+	23798: "SVLN", // SV: Sylveon ex Stellar Tera Type Starter Set
+	23880: "SM1p", // sm1+: Enhanced Expansion Pack Sun & Moon
+	24423: "M-P",  // M-P Promotional Cards
+}
 
 // groupSetMinShare 는 방법 A 결과로 그룹 ↔ 세트를 정할 때 가장 많은 세트가 차지해야 하는 비율이다.
 const groupSetMinShare = 0.9

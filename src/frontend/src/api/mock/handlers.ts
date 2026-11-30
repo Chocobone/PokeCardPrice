@@ -78,9 +78,16 @@ function baseAmount(card: MockCard): number | null {
   return { USD: usd, EUR: usd * 0.9, KRW: usd * 1400 }[CURRENCY[card.language]]
 }
 
+/** 사진. 한글판은 같은 세트·번호의 일본판 사진을 쓴다 (실제 API 의 연결 카드 규칙을 흉내 냄). */
+function imageOf(card: MockCard): Pick<CardSummary, 'imageUrl' | 'imageFromJa'> {
+  if (card.imageUrl !== null || card.language !== 'ko') return { imageUrl: card.imageUrl, imageFromJa: false }
+  const imageUrl = MOCK_CARDS.find((c) => c.language === 'ja' && c.tcgdexId === card.tcgdexId)?.imageUrl ?? null
+  return { imageUrl, imageFromJa: imageUrl !== null }
+}
+
 function withPrice(card: MockCard): CardSummary {
   const amount = baseAmount(card)
-  return { ...card, price: amount === null ? null : priceOf(card, 0, amount) }
+  return { ...card, ...imageOf(card), price: amount === null ? null : priceOf(card, 0, amount) }
 }
 
 /** 지정한 시간만큼 기다린다. signal 이 취소되면 AbortError 로 끝난다. */

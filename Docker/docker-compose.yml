@@ -57,6 +57,8 @@ services:
       CATALOG_LANGUAGES: ${CATALOG_LANGUAGES:-}
       CATALOG_SETS: ${CATALOG_SETS:-}
       CATALOG_FULL: ${CATALOG_FULL:-}
+      # 사진 확인 (기본 켬, false 이면 끔). 언어·세트 범위는 CATALOG_LANGUAGES·CATALOG_SETS 를 함께 쓴다.
+      IMAGES_PROBE: ${IMAGES_PROBE:-}
       # 해외 시세 수집 (개발용, 비우면 전체). 예: PRICES_SOURCES=fx,tcgcsv (none 이면 끔) PRICES_TCGCSV_GROUPS=23237
       # 언어·세트 범위는 CATALOG_LANGUAGES·CATALOG_SETS 를 함께 쓴다.
       PRICES_SOURCES: ${PRICES_SOURCES:-}
