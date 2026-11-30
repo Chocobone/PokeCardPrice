@@ -94,3 +94,16 @@ func parseItemID(c *echo.Context) (int64, error) {
 	}
 	return id, nil
 }
+
+// parseOptionalID 는 쿼리의 ID(양의 정수)이다. 비어 있으면 nil 이다.
+func parseOptionalID(c *echo.Context, name string) (*int64, error) {
+	s := c.QueryParam(name)
+	if s == "" {
+		return nil, nil
+	}
+	id, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || id < 1 {
+		return nil, invalidParam(name + " 는 양의 정수여야 합니다")
+	}
+	return &id, nil
+}

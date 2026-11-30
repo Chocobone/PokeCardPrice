@@ -48,6 +48,11 @@ func newRouter(db Pinger, q *dbq.Queries, opt Options, now func() time.Time) htt
 		e.POST("/me/collection", ch.add, me...)
 		e.PATCH("/me/collection/:id", ch.update, me...)
 		e.DELETE("/me/collection/:id", ch.remove, me...)
+		th := &tradeHandlers{q: q, cards: h, now: now}
+		e.GET("/me/trades", th.list, me...)
+		e.POST("/me/trades", th.add, me...)
+		e.PATCH("/me/trades/:id", th.update, me...)
+		e.DELETE("/me/trades/:id", th.remove, me...)
 	}
 	return e
 }

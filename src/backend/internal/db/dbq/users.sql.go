@@ -71,6 +71,24 @@ func (q *Queries) CountCollectionItems(ctx context.Context, userID uuid.UUID) (i
 	return count, err
 }
 
+const countUserTrades = `-- name: CountUserTrades :one
+SELECT count(*) FROM user_trades t
+JOIN card_variants v ON v.id = t.card_variant_id
+WHERE t.user_id = $1 AND ($2::bigint IS NULL OR v.card_id = $2)
+`
+
+type CountUserTradesParams struct {
+	UserID uuid.UUID
+	CardID *int64
+}
+
+func (q *Queries) CountUserTrades(ctx context.Context, arg CountUserTradesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUserTrades, arg.UserID, arg.CardID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUser = `-- name: CreateUser :one
 
 INSERT INTO users (email, password_hash, display_name)
@@ -148,6 +166,23 @@ type DeleteCollectionItemParams struct {
 
 func (q *Queries) DeleteCollectionItem(ctx context.Context, arg DeleteCollectionItemParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteCollectionItem, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteUserTrade = `-- name: DeleteUserTrade :execrows
+DELETE FROM user_trades WHERE id = $1 AND user_id = $2
+`
+
+type DeleteUserTradeParams struct {
+	ID     int64
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteUserTrade(ctx context.Context, arg DeleteUserTradeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUserTrade, arg.ID, arg.UserID)
 	if err != nil {
 		return 0, err
 	}
@@ -407,6 +442,94 @@ func (q *Queries) ListComparePrices(ctx context.Context, arg ListComparePricesPa
 	return items, nil
 }
 
+const listUserTrades = `-- name: ListUserTrades :many
+SELECT t.id, v.variant, t.price_krw, t.trade_date, t.condition, t.verification_status, t.created_at,
+       c.id AS card_id, c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
+       s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, p.name_ko AS species_name_ko
+FROM user_trades t
+JOIN card_variants v ON v.id = t.card_variant_id
+JOIN cards c ON c.id = v.card_id
+JOIN sets s ON s.id = c.set_id
+LEFT JOIN pokemon_species p ON p.dex_id = c.dex_ids[1]
+WHERE t.user_id = $1 AND ($2::bigint IS NULL OR v.card_id = $2)
+ORDER BY t.trade_date DESC, t.id DESC
+LIMIT $4 OFFSET $3
+`
+
+type ListUserTradesParams struct {
+	UserID uuid.UUID
+	CardID *int64
+	Off    int32
+	Lim    int32
+}
+
+type ListUserTradesRow struct {
+	ID                 int64
+	Variant            string
+	PriceKrw           decimal.Decimal
+	TradeDate          time.Time
+	Condition          string
+	VerificationStatus string
+	CreatedAt          time.Time
+	CardID             int64
+	Language           string
+	TcgdexID           string
+	Name               string
+	LocalID            string
+	HasKoEdition       bool
+	ImageUrl           *string
+	FoundImageUrl      *string
+	SetTcgdexID        string
+	SetName            string
+	SpeciesNameKo      *string
+}
+
+// 사용자 거래가 목록 한 쪽과 카드 정보 (#10). card_id 가 NULL 이면 모든 카드이다.
+func (q *Queries) ListUserTrades(ctx context.Context, arg ListUserTradesParams) ([]ListUserTradesRow, error) {
+	rows, err := q.db.Query(ctx, listUserTrades,
+		arg.UserID,
+		arg.CardID,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUserTradesRow
+	for rows.Next() {
+		var i ListUserTradesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Variant,
+			&i.PriceKrw,
+			&i.TradeDate,
+			&i.Condition,
+			&i.VerificationStatus,
+			&i.CreatedAt,
+			&i.CardID,
+			&i.Language,
+			&i.TcgdexID,
+			&i.Name,
+			&i.LocalID,
+			&i.HasKoEdition,
+			&i.ImageUrl,
+			&i.FoundImageUrl,
+			&i.SetTcgdexID,
+			&i.SetName,
+			&i.SpeciesNameKo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateCollectionItem = `-- name: UpdateCollectionItem :one
 UPDATE collection_items i
 SET quantity = coalesce($1, i.quantity),
@@ -449,6 +572,60 @@ func (q *Queries) UpdateCollectionItem(ctx context.Context, arg UpdateCollection
 		&i.Condition,
 		&i.Quantity,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateUserTrade = `-- name: UpdateUserTrade :one
+UPDATE user_trades t
+SET price_krw = coalesce($1, t.price_krw),
+    trade_date = coalesce($2, t.trade_date),
+    condition = coalesce($3, t.condition),
+    verification_status = 'pending',
+    updated_at = now()
+FROM card_variants v
+WHERE t.id = $4 AND t.user_id = $5 AND v.id = t.card_variant_id
+RETURNING t.id, v.card_id, v.variant, t.price_krw, t.trade_date, t.condition, t.verification_status, t.created_at
+`
+
+type UpdateUserTradeParams struct {
+	PriceKrw  *decimal.Decimal
+	TradeDate *time.Time
+	Condition *string
+	ID        int64
+	UserID    uuid.UUID
+}
+
+type UpdateUserTradeRow struct {
+	ID                 int64
+	CardID             int64
+	Variant            string
+	PriceKrw           decimal.Decimal
+	TradeDate          time.Time
+	Condition          string
+	VerificationStatus string
+	CreatedAt          time.Time
+}
+
+// NULL 인 값은 그대로 두고 검증 상태를 pending 으로 되돌린다 (#10). 남의 거래가면 행이 없다.
+func (q *Queries) UpdateUserTrade(ctx context.Context, arg UpdateUserTradeParams) (UpdateUserTradeRow, error) {
+	row := q.db.QueryRow(ctx, updateUserTrade,
+		arg.PriceKrw,
+		arg.TradeDate,
+		arg.Condition,
+		arg.ID,
+		arg.UserID,
+	)
+	var i UpdateUserTradeRow
+	err := row.Scan(
+		&i.ID,
+		&i.CardID,
+		&i.Variant,
+		&i.PriceKrw,
+		&i.TradeDate,
+		&i.Condition,
+		&i.VerificationStatus,
+		&i.CreatedAt,
 	)
 	return i, err
 }

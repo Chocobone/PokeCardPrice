@@ -103,3 +103,38 @@ ORDER BY v.id, src.id;
 INSERT INTO user_trades (user_id, card_variant_id, price_krw, trade_date, condition)
 VALUES (@user_id, @card_variant_id, @price_krw, @trade_date, @condition)
 RETURNING *;
+
+-- name: UpdateUserTrade :one
+-- NULL 인 값은 그대로 두고 검증 상태를 pending 으로 되돌린다 (#10). 남의 거래가면 행이 없다.
+UPDATE user_trades t
+SET price_krw = coalesce(sqlc.narg(price_krw), t.price_krw),
+    trade_date = coalesce(sqlc.narg(trade_date), t.trade_date),
+    condition = coalesce(sqlc.narg(condition), t.condition),
+    verification_status = 'pending',
+    updated_at = now()
+FROM card_variants v
+WHERE t.id = @id AND t.user_id = @user_id AND v.id = t.card_variant_id
+RETURNING t.id, v.card_id, v.variant, t.price_krw, t.trade_date, t.condition, t.verification_status, t.created_at;
+
+-- name: DeleteUserTrade :execrows
+DELETE FROM user_trades WHERE id = @id AND user_id = @user_id;
+
+-- name: CountUserTrades :one
+SELECT count(*) FROM user_trades t
+JOIN card_variants v ON v.id = t.card_variant_id
+WHERE t.user_id = @user_id AND (sqlc.narg(card_id)::bigint IS NULL OR v.card_id = sqlc.narg(card_id));
+
+-- name: ListUserTrades :many
+-- 사용자 거래가 목록 한 쪽과 카드 정보 (#10). card_id 가 NULL 이면 모든 카드이다.
+SELECT t.id, v.variant, t.price_krw, t.trade_date, t.condition, t.verification_status, t.created_at,
+       c.id AS card_id, c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
+       s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, p.name_ko AS species_name_ko
+FROM user_trades t
+JOIN card_variants v ON v.id = t.card_variant_id
+JOIN cards c ON c.id = v.card_id
+JOIN sets s ON s.id = c.set_id
+LEFT JOIN pokemon_species p ON p.dex_id = c.dex_ids[1]
+WHERE t.user_id = @user_id AND (sqlc.narg(card_id)::bigint IS NULL OR v.card_id = sqlc.narg(card_id))
+ORDER BY t.trade_date DESC, t.id DESC
+LIMIT @lim OFFSET @off;
