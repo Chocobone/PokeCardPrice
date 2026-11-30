@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
@@ -508,5 +509,65 @@ func TestTCGdexDuplicateProductIsNotLinked(t *testing.T) {
 	}
 	if n := countRows(t, pool, "external_ids"); n != 2 {
 		t.Fatalf("external_ids = %d", n)
+	}
+}
+
+// 이름 코드로도 기존 연결로도 대응할 수 없는 그룹이 수동 대응표로 연결되고, 대응표에 없는 그룹은 그대로인지 확인한다.
+func TestTCGCSVManualGroupSets(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	q := dbq.New(pool)
+	variant := map[string]int64{}
+	for _, c := range []struct{ lang, set, local, variant string }{
+		{"en", "sma", "SV1", "normal"}, // TCGplayer 에는 Holofoil 만 있다 → Q5 변형 추가
+		{"en", "base1", "1", "normal"},
+		{"ja", "SM4p", "001", "normal"},
+		{"ja", "SM4p", "002", "holofoil"},
+		{"en", "SM4p", "001", "normal"}, // 다른 언어의 같은 세트 ID 에는 연결하지 않는다
+	} {
+		setID, err := q.UpsertSet(ctx, dbq.UpsertSetParams{Language: c.lang, TcgdexID: c.set, Name: c.set})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := c.set + "-" + c.local
+		cardID, err := q.UpsertCard(ctx, dbq.UpsertCardParams{SetID: setID, Language: c.lang, TcgdexID: id, LocalID: c.local, Name: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if variant[c.lang+"/"+id], err = q.UpsertCardVariant(ctx, dbq.UpsertCardVariantParams{CardID: cardID, Variant: c.variant}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &fakeTCGCSV{body: map[string]string{
+		"/last-updated.txt": "2026-11-29T20:05:55+0000",
+		"/tcgplayer/3/groups": ok(`{"groupId":2594,"name":"Hidden Fates: Shiny Vault","categoryId":3},` +
+			`{"groupId":1663,"name":"Base Set (Shadowless)","categoryId":3}`),
+		"/tcgplayer/85/groups":         ok(`{"groupId":23707,"name":"SM4+: GX Battle Boost","categoryId":85}`),
+		"/tcgplayer/3/2594/products":   ok(product(1, "Scyther", "SV1/SV94")),
+		"/tcgplayer/3/2594/prices":     ok(price(1, "Holofoil", "1.50", "2")),
+		"/tcgplayer/3/1663/products":   ok(product(2, "Alakazam", "1/102")),
+		"/tcgplayer/3/1663/prices":     ok(price(2, "Normal", "90", "95")),
+		"/tcgplayer/85/23707/products": ok(product(3, "Exeggcute", "001/114") + "," + product(4, "Alolan Exeggutor", "002/114")),
+		"/tcgplayer/85/23707/prices":   ok(price(3, "Holofoil", "0.30", "0.40") + "," + price(4, "Holofoil", "null", "0.80")),
+	}}
+	src := newTCGCSVSource(t, pool, f)
+	for run := 1; run <= 2; run++ { // 두 번째 실행은 저장된 연결을 쓴다
+		if _, err := src.Collect(ctx, Options{}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := pool.Query(ctx, `SELECT s.language || '/' || c.tcgdex_id || '/' || v.variant || '=' || h.price::numeric(10,2)
+			FROM price_history h JOIN card_variants v ON v.id = h.card_variant_id
+			JOIN cards c ON c.id = v.card_id JOIN sets s ON s.id = c.set_id ORDER BY 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"en/sma-SV1/holofoil=1.50", "ja/SM4p-001/normal=0.30", "ja/SM4p-002/holofoil=0.80"}
+		if !slices.Equal(got, want) {
+			t.Errorf("%d번째 실행: got %v, want %v", run, got, want)
+		}
 	}
 }
