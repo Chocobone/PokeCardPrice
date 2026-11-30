@@ -130,6 +130,7 @@ docker compose down -v                # 볼륨 삭제 (DB 초기화)
 - 프론트엔드는 `/api/*`로 호출하고, Vite 프록시가 `/api`를 떼어 백엔드로 넘긴다(`/api/healthz` → `/healthz`).
 - 프론트엔드 구조·규칙(TypeScript, 라우터·Pinia, API 목업 `VITE_API_MOCK`, 기본 `false`)은 `mydocs/tech/frontend_structure.md`, API 계약은 `mydocs/tech/api_contract.md`. 정적 검사는 `docker compose exec frontend npm run typecheck`·`npm run lint`.
 - 카드 API(#8): `GET /cards`(검색), `GET /cards/{id}`(상세), `GET /cards/{id}/prices?period=7d|30d|90d|1y`(추이), `GET /rankings/movers?period=7d|30d&direction=up|down`(순위). 핸들러는 `internal/server`, 응답 타입·대표가·원화 환산·요약 규칙은 `internal/api`, 쿼리는 `internal/db/queries/cards.sql`. 오류는 `{"error": {"code", "message"}}`.
+- 내 컬렉션 API(#10): `/me/collection`(목록·추가·수정·삭제), `/me/collection/summary?period=7d|30d|90d|1y`(총 평가액·증감), `/me/trades`(사용자 거래가). 로그인이 없어 `.env`의 `DEMO_USER=true`일 때만 고정 사용자 1명으로 열린다(기본 꺼짐, **공개 배포 금지**). 값을 바꾸면 `docker compose up -d --no-deps backend`로 다시 만든다(`restart`로는 반영되지 않음). 핸들러는 `internal/server/{me,collection,trades}.go`, 평가 규칙은 `internal/api/collection.go`, 쿼리는 `internal/db/queries/users.sql`.
 - 백엔드 기술: Echo v5, sqlc + pgx v5, goose(마이그레이션, `src/backend/migrations/`), gocron v2(수집 일정). 선정 근거는 `mydocs/tech/backend_stack.md`.
 - DB 스키마 설계와 근거는 `mydocs/tech/db_schema.md`. 금액은 `shopspring/decimal`, NULL 허용 컬럼은 포인터로 생성된다(`sqlc.yaml`). 쿼리를 바꾸면 `go tool sqlc generate` 후 생성 코드(`internal/db/dbq`)도 함께 커밋한다.
 - 카탈로그 수집기(`internal/tcgdex`, `internal/catalog`)의 호출 규칙·한글판 연결 규칙·변형 매핑은 `mydocs/tech/catalog_collector.md`. 포켓몬 종 이름은 `internal/species`에 내장(PokeAPI, 라이선스 `LICENSE.pokeapi.md`).

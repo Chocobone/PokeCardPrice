@@ -151,6 +151,82 @@ export interface MoversParams {
   limit?: number
 }
 
+/** 보유 카드·거래가의 상태 등급 (좋은 순) */
+export type Condition = 'near_mint' | 'lightly_played' | 'moderately_played' | 'heavily_played' | 'damaged'
+
+/** GET /me/collection 의 항목 */
+export interface CollectionItem {
+  id: number
+  card: CardSummary
+  variant: string
+  condition: Condition
+  quantity: number
+  /** 보유한 변형의 단가. card.price(대표가)와 다를 수 있다. 쓸 수 있는 가격이 없으면 null */
+  unitPrice: Price | null
+  /** 원 단위 단가 × 수량. unitPrice 가 없으면 null */
+  valueKrw: string | null
+  updatedAt: string
+}
+
+/** 보유 카드 추가·수정 결과 */
+export interface CollectionEntry {
+  id: number
+  cardId: number
+  variant: string
+  condition: Condition
+  quantity: number
+  updatedAt: string
+}
+
+export interface Tally {
+  items: number
+  quantity: number
+}
+
+/** GET /me/collection/summary */
+export interface CollectionSummary {
+  period: Period
+  /** 비교일 (오늘 KST - 기간) */
+  compareOn: string
+  itemCount: number
+  quantity: number
+  /** 총 평가액. 가격이 있는 항목이 없으면 "0" */
+  totalKrw: string
+  priced: Tally
+  unpriced: Tally
+  /** 증감에 쓴 항목. priced 보다 적을 수 있다 */
+  comparable: Tally
+  /** comparable 이 없으면 null */
+  changeKrw: string | null
+  /** comparable 이 없거나 비교 총액이 0이면 null */
+  changeRate: number | null
+}
+
+export type VerificationStatus = 'pending' | 'accepted' | 'outlier' | 'rejected'
+
+export interface TradeFields {
+  /** 원 단위 정수 문자열 */
+  priceKrw: string
+  tradeDate: string
+  condition: Condition
+  verificationStatus: VerificationStatus
+  createdAt: string
+}
+
+/** GET /me/trades 의 항목 */
+export interface UserTrade extends TradeFields {
+  id: number
+  card: CardSummary
+  variant: string
+}
+
+/** 거래가 등록·수정 결과 */
+export interface TradeEntry extends TradeFields {
+  id: number
+  cardId: number
+  variant: string
+}
+
 /** 오류 응답 본문 */
 export interface ErrorBody {
   error: { code: string; message: string }

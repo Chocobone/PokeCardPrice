@@ -630,7 +630,7 @@ CREATE INDEX cards_dex_ids_idx ON cards USING gin (dex_ids);
 |------|------|-------------|
 | `catalog.sql` | `UpsertSet`, `UpsertCard`, `UpsertCardVariant`, `GetCard`, `ListCardVariants`. #5 추가: `ListCardTcgdexIDsBySet`, `UpdateCardBrief`(요약 필드만 갱신), `UpsertPokemonSpecies`, `UpsertAutoCardLinks`, `DeleteStaleAutoCardLinks`, `ListUnlinkedKoCards`, `SetHasKoEdition`, `GetKoLinkStats`, `ListCardsByKoSpeciesName` (근거: `catalog_collector.md`) | #5, #8 |
 | `prices.sql` | `GetPriceSourceByCode`, `UpsertExternalID`, `FindVariantByExternalID`, `UpsertPriceHistory`(`:batchexec`, pgx 배치), `ListPriceHistory`, `UpsertFxRate`, `GetFxRateOnOrBefore`. #6 추가: `ListExternalIDLinks`, `ListSetCardVariants`, `ListSetTcgdexIDs`, `ListPriceTargetCards`, `ListPriceHistoryKRW`(직전 환율 결합) | #6, #7, #8 |
-| `users.sql` | `CreateUser`, `GetUserByEmail`, `UpsertCollectionItem`, `ListCollectionItems`, `CreateUserTrade` | #9, #10 |
+| `users.sql` | `CreateUser`, `GetUserByEmail`, `EnsureDemoUser`, `GetCardVariantID`, `AddCollectionItem`, `UpdateCollectionItem`, `DeleteCollectionItem`, `CountCollectionItems`, `ListCollectionPage`, `ListCollectionForValue`, `ListComparePrices`, `CreateUserTrade`, `UpdateUserTrade`, `DeleteUserTrade`, `CountUserTrades`, `ListUserTrades` | #9, #10 |
 
 - 저장 쿼리는 모두 `ON CONFLICT ... DO UPDATE`라 수집기를 다시 실행해도 행이 늘지 않는다.
 - `UpsertCard`는 `has_ko_edition`을 바꾸지 않는다. 한글판 연결 작업(#5)이 따로 갱신한다.
