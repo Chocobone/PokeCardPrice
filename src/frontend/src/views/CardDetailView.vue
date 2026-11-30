@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
+import AddToCollection from '@/components/collection/AddToCollection.vue'
 import CardHeader from '@/components/card-detail/CardHeader.vue'
 import LinkedCards from '@/components/card-detail/LinkedCards.vue'
 import PriceHeadline from '@/components/card-detail/PriceHeadline.vue'
@@ -10,11 +11,13 @@ import PriceTable from '@/components/card-detail/PriceTable.vue'
 import StateView from '@/components/common/StateView.vue'
 import { SITE_NAME } from '@/router'
 import { useCardDetailStore } from '@/stores/cardDetail'
+import { useCollectionStore } from '@/stores/collection'
 import { hasAnyPrice, representativeVariant } from '@/utils/cardPrice'
 
 // 카드 상세 화면 (/cards/:id). 카드를 바꾸면(같은 화면에서 id 만 바뀜) 이전 카드의 요청을 취소한다.
 const route = useRoute()
 const store = useCardDetailStore()
+const collection = useCollectionStore()
 
 /** 주소의 카드 id. 양의 정수가 아니면 null (요청하지 않고 찾을 수 없음으로 보인다). */
 const id = computed<number | null>(() => {
@@ -81,6 +84,11 @@ watch(
           :price="card.price"
           :variant="representativeVariant(card)"
           :language="card.language"
+        />
+        <AddToCollection
+          v-if="collection.availability === 'on'"
+          :key="card.id"
+          :card="card"
         />
       </CardHeader>
       <PriceTable

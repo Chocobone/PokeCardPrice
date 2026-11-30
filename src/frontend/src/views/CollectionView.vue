@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import CollectionRow from '@/components/collection/CollectionRow.vue'
@@ -58,7 +58,39 @@ watch(list, (l) => {
   }
 })
 
+// 바꾼 결과 알림. 목록을 다시 받은 뒤, 지워지거나 옮겨져 초점을 잃었으면 그 줄(없으면 제목)로 되돌린다.
+const MESSAGE_MS = 5000
+const message = ref('')
+let messageTimer: ReturnType<typeof setTimeout> | undefined
+let focusId: number | null = null
+
+function onChanged(text: string, id: number) {
+  message.value = text
+  clearTimeout(messageTimer)
+  messageTimer = setTimeout(() => (message.value = ''), MESSAGE_MS)
+  focusId = id
+}
+
+onBeforeUnmount(() => clearTimeout(messageTimer))
+
+watch(
+  list,
+  (l) => {
+    if (!l || focusId === null) return
+    const id = focusId
+    focusId = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const target =
+      document.getElementById(`collection-edit-${id}`) ??
+      document.getElementById('collection-list-title') ??
+      document.getElementById('collection-title')
+    target?.focus({ preventScroll: true })
+  },
+  { flush: 'post' },
+)
+
 function goPage(page: number) {
+  message.value = ''
   void router.push(pageLocation(page))
 }
 
@@ -69,7 +101,12 @@ function retry() {
 
 <template>
   <section class="collection">
-    <h1>내 컬렉션</h1>
+    <h1
+      id="collection-title"
+      tabindex="-1"
+    >
+      내 컬렉션
+    </h1>
     <StateView
       v-if="store.availability === 'off'"
       kind="empty"
@@ -78,6 +115,13 @@ function retry() {
     <template v-else>
       <p class="notice">
         시연용 공용 컬렉션입니다. 접속한 누구나 보고 바꿀 수 있습니다.
+      </p>
+      <p
+        class="message"
+        role="status"
+        :class="{ shown: message }"
+      >
+        {{ message }}
       </p>
       <StateView
         v-if="empty"
@@ -105,12 +149,18 @@ function retry() {
           :class="{ stale: store.listLoading }"
           :aria-busy="store.listLoading"
         >
-          <h2>보유 카드 <span class="count">{{ list.total.toLocaleString('ko-KR') }}종</span></h2>
+          <h2
+            id="collection-list-title"
+            tabindex="-1"
+          >
+            보유 카드 <span class="count">{{ list.total.toLocaleString('ko-KR') }}종</span>
+          </h2>
           <ul class="rows">
             <CollectionRow
               v-for="item in list.items"
               :key="item.id"
               :item="item"
+              @changed="onChanged"
             />
           </ul>
           <PageNav
@@ -149,6 +199,33 @@ h1 {
 
 h2 {
   font-size: var(--font-lg);
+}
+
+/* 초점을 되돌리는 제목. 키보드로 누르는 곳이 아니므로 테두리를 그리지 않는다. */
+h1:focus,
+h2:focus {
+  outline: none;
+}
+
+/* 스크롤 위치와 관계없이 보이도록 화면 아래에 띄운다. */
+.message {
+  margin: 0;
+}
+
+.message.shown {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-4);
+  z-index: 6;
+  width: max-content;
+  max-width: calc(100vw - 2 * var(--gutter));
+  transform: translateX(-50%);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  overflow-wrap: anywhere;
 }
 
 .notice {
