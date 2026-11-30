@@ -288,3 +288,126 @@ func TestEnsureDemoUser(t *testing.T) {
 		t.Errorf("고정 사용자 %d명", n)
 	}
 }
+
+// compareSQL 은 비교일(7일 전 = 2026-11-18) 근처의 가격과 EUR 환율이다.
+const compareSQL = `
+INSERT INTO fx_rates (base_currency, quote_currency, rate_date, provider, rate) VALUES
+  ('USD', 'KRW', '2026-11-10', 'frankfurter', 1300.00), ('EUR', 'KRW', '2026-11-10', 'frankfurter', 1500.00),
+  ('EUR', 'KRW', '2026-11-21', 'frankfurter', 1550.00);
+INSERT INTO price_history (card_variant_id, source_id, price_date, price, price_basis)
+SELECT v.id, src.id, x.d::date, x.price, 'market'
+FROM (VALUES
+  ('sv03.5-025', 'normal', 'tcgcsv', '2026-11-19', 8.00),            -- 비교일 뒤
+  ('sv03.5-025', 'normal', 'tcgcsv', '2026-11-15', 1.00),            -- 비교 단가 1300
+  ('sv03.5-025', 'normal', 'tcgcsv', '2026-11-12', 7.00),
+  ('sv03.5-025', 'normal', 'tcgdex_cardmarket', '2026-11-18', 9.00), -- 다른 소스
+  ('sv03.5-025', 'reverse_holofoil', 'tcgcsv', '2026-11-10', 1.00),  -- 구간(11~18일) 밖
+  ('SV2a-025', 'normal', 'tcgdex_cardmarket', '2026-11-11', 3.00),   -- 구간 첫날, 비교 단가 4500
+  ('sv03.5-006', 'normal', 'tcgcsv', '2026-10-25', 50.00)            -- 31일 지난 가격
+) AS x(card, variant, source, d, price)
+JOIN cards c ON c.tcgdex_id = x.card
+JOIN card_variants v ON v.card_id = c.id AND v.variant = x.variant
+JOIN price_sources src ON src.code = x.source;
+`
+
+func (e *meEnv) add(t *testing.T, card, variant, condition string, quantity int) int64 {
+	t.Helper()
+	rec := send(e.me, "POST", "/me/collection", addBody(e.card(t, card), variant, condition, quantity))
+	if rec.Code >= 300 {
+		t.Fatalf("추가 %s/%s = %d %s", card, variant, rec.Code, rec.Body.String())
+	}
+	var v api.CollectionEntry
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	return v.ID
+}
+
+func TestCollectionListAndSummary(t *testing.T) {
+	e := setupMe(t)
+	mustExec(t, e.pool, compareSQL)
+	e.add(t, "sv03.5-025", "normal", "near_mint", 3)           // 1.23 × 1336.65 = 1644 → 4932 (← 1300×3 = 3900)
+	e.add(t, "sv03.5-025", "normal", "damaged", 1)             // 상태 할인 없음 1644 (← 1300)
+	e.add(t, "sv03.5-025", "reverse_holofoil", "near_mint", 2) // 5.00 → 6683 × 2 = 13366, 비교 없음
+	e.add(t, "SV2a-025", "normal", "near_mint", 2)             // 2.00 EUR × 1550 = 3100 × 2 = 6200 (← 9000)
+	e.add(t, "SV4K-025", "normal", "near_mint", 4)             // 한글판 → 가격 없음
+	e.add(t, "sv03.5-006", "normal", "near_mint", 5)           // 31일 지난 가격 → 없음
+	other := e.card(t, "sv03.5-025")
+	send(e.them, "POST", "/me/collection", addBody(other, "normal", "near_mint", 100))
+	// 정렬을 확인하려고 바꾼 시각을 정한다: 넣은 순서의 반대로 나와야 한다.
+	mustExec(t, e.pool, `UPDATE collection_items SET updated_at = '2026-11-25 00:00:00+09'::timestamptz + id * interval '1 second'`)
+
+	page := wantJSON[api.Page[api.CollectionItem]](t, send(e.me, "GET", "/me/collection", ""), 200)
+	if page.Total != 6 || page.Page != 1 || page.Size != 24 || len(page.Items) != 6 {
+		t.Fatalf("목록 = total %d page %d size %d items %d", page.Total, page.Page, page.Size, len(page.Items))
+	}
+	var got []string
+	for _, it := range page.Items {
+		unit, cur := "-", "-"
+		if it.UnitPrice != nil {
+			unit, cur = deref(it.UnitPrice.KRW), it.UnitPrice.Currency
+		}
+		got = append(got, fmt.Sprintf("%s/%s/%s×%d %s %s %s", it.Card.TcgdexID, it.Variant, it.Condition, it.Quantity, cur, unit, deref(it.ValueKRW)))
+	}
+	want := []string{
+		"sv03.5-006/normal/near_mint×5 - - <nil>",
+		"SV4K-025/normal/near_mint×4 - - <nil>",
+		"SV2a-025/normal/near_mint×2 EUR 3100 6200",
+		"sv03.5-025/reverse_holofoil/near_mint×2 USD 6683 13366",
+		"sv03.5-025/normal/damaged×1 USD 1644 1644",
+		"sv03.5-025/normal/near_mint×3 USD 1644 4932",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("목록:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if c := page.Items[3].Card; c.Name != "Pikachu" || c.Set.TcgdexID != "sv03.5" || deref(c.SpeciesNameKo) != "피카츄" || c.ImageURL == nil || deref(c.Price.KRW) != "1644" {
+		t.Errorf("카드 요약 = %+v", c)
+	}
+	if page.Items[0].UpdatedAt != "2026-11-25T00:00:06+09:00" {
+		t.Errorf("updatedAt = %s", page.Items[0].UpdatedAt)
+	}
+
+	p2 := wantJSON[api.Page[api.CollectionItem]](t, send(e.me, "GET", "/me/collection?page=2&size=4", ""), 200)
+	if p2.Total != 6 || len(p2.Items) != 2 || p2.Items[0].Condition != "damaged" {
+		t.Errorf("2쪽 = %+v", p2)
+	}
+	if p9 := send(e.me, "GET", "/me/collection?page=9", ""); !strings.Contains(p9.Body.String(), `"items":[]`) || !strings.Contains(p9.Body.String(), `"total":6`) {
+		t.Errorf("9쪽 = %s", p9.Body.String())
+	}
+
+	s := wantJSON[api.CollectionSummary](t, send(e.me, "GET", "/me/collection/summary?period=7d", ""), 200)
+	// 총액 4932+1644+13366+6200 = 26142. 비교: 현재 4932+1644+6200 = 12776, 이전 3900+1300+9000 = 14200 → -1424
+	if s.Period != "7d" || s.CompareOn != "2026-11-18" || s.ItemCount != 6 || s.Quantity != 17 || s.TotalKRW != "26142" ||
+		s.Priced != (api.Tally{Items: 4, Quantity: 8}) || s.Unpriced != (api.Tally{Items: 2, Quantity: 9}) ||
+		s.Comparable != (api.Tally{Items: 3, Quantity: 6}) || deref(s.ChangeKRW) != "-1424" ||
+		s.ChangeRate == nil || *s.ChangeRate > -0.1002 || *s.ChangeRate < -0.1003 {
+		t.Errorf("요약 = %+v 증감 %s %v", s, deref(s.ChangeKRW), s.ChangeRate)
+	}
+	// 목록 금액의 합 = 총액
+	if d := wantJSON[api.CollectionSummary](t, send(e.me, "GET", "/me/collection/summary", ""), 200); d.Period != "30d" || d.TotalKRW != "26142" || d.CompareOn != "2026-10-26" {
+		t.Errorf("기본 기간 = %+v", d)
+	}
+	if y := wantJSON[api.CollectionSummary](t, send(e.me, "GET", "/me/collection/summary?period=1y", ""), 200); y.ChangeKRW != nil || y.ChangeRate != nil || y.Comparable.Items != 0 {
+		t.Errorf("1년 = %+v", y)
+	}
+	// 다른 사용자에게는 자기 것만 보인다.
+	if o := wantJSON[api.CollectionSummary](t, send(e.them, "GET", "/me/collection/summary", ""), 200); o.ItemCount != 1 || o.Quantity != 100 {
+		t.Errorf("다른 사용자 = %+v", o)
+	}
+}
+
+func TestCollectionEmptyAndParams(t *testing.T) {
+	e := setupMe(t)
+	if rec := send(e.me, "GET", "/me/collection", ""); rec.Body.String() != `{"items":[],"page":1,"size":24,"total":0}`+"\n" {
+		t.Errorf("빈 목록 = %s", rec.Body.String())
+	}
+	s := wantJSON[api.CollectionSummary](t, send(e.me, "GET", "/me/collection/summary", ""), 200)
+	if s.TotalKRW != "0" || s.ChangeKRW != nil || s.ItemCount != 0 {
+		t.Errorf("빈 요약 = %+v", s)
+	}
+	for _, p := range []string{"?page=0", "?size=61", "?page=x", "/summary?period=2d"} {
+		wantErr(t, send(e.me, "GET", "/me/collection"+p, ""), 400, "invalid_param")
+	}
+	wantErr(t, send(e.off, "GET", "/me/collection", ""), 404, "not_found")
+	wantErr(t, send(e.off, "GET", "/me/collection/summary", ""), 404, "not_found")
+}

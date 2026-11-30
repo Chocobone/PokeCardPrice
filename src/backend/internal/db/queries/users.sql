@@ -44,8 +44,60 @@ RETURNING i.id, v.card_id, v.variant, i.condition, i.quantity, i.updated_at;
 -- name: DeleteCollectionItem :execrows
 DELETE FROM collection_items WHERE id = @id AND user_id = @user_id;
 
--- name: ListCollectionItems :many
-SELECT * FROM collection_items WHERE user_id = @user_id ORDER BY id;
+-- name: CountCollectionItems :one
+SELECT count(*) FROM collection_items WHERE user_id = @user_id;
+
+-- name: ListCollectionPage :many
+-- 보유 카드 목록 한 쪽과 카드 정보 (#10). 최근에 바꾼 순이다.
+SELECT i.id, i.card_variant_id, i.condition, i.quantity, i.updated_at, v.variant,
+       c.id AS card_id, c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
+       s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, p.name_ko AS species_name_ko
+FROM collection_items i
+JOIN card_variants v ON v.id = i.card_variant_id
+JOIN cards c ON c.id = v.card_id
+JOIN sets s ON s.id = c.set_id
+LEFT JOIN pokemon_species p ON p.dex_id = c.dex_ids[1]
+WHERE i.user_id = @user_id
+ORDER BY i.updated_at DESC, i.id DESC
+LIMIT @lim OFFSET @off;
+
+-- name: ListCollectionForValue :many
+-- 평가액 계산에 쓰는 보유 카드 전체 (#10).
+SELECT i.card_variant_id, i.quantity, v.card_id, c.language
+FROM collection_items i
+JOIN card_variants v ON v.id = i.card_variant_id
+JOIN cards c ON c.id = v.card_id
+WHERE i.user_id = @user_id
+ORDER BY i.id;
+
+-- name: ListComparePrices :many
+-- 변형 × 판매가 소스마다 from_date~to_date 의 가장 늦은 가격과 그 날의 직전 환율 (#10 기간 증감).
+-- 조회 방식은 ListLatestPrices 와 같다.
+SELECT v.id AS card_variant_id, src.code AS source, src.currency,
+       ph.price_date, ph.price, f.rate_date AS fx_rate_date, f.rate AS fx_rate
+FROM card_variants v
+CROSS JOIN price_sources src
+JOIN LATERAL (
+  SELECT p2.price_date AS on_date FROM price_history p2
+  WHERE p2.card_variant_id = v.id AND p2.source_id = src.id
+    AND p2.price_date BETWEEN @from_date AND @to_date
+  ORDER BY p2.price_date DESC
+  LIMIT 1
+) latest ON true
+JOIN price_history ph ON ph.card_variant_id = v.id AND ph.source_id = src.id AND ph.price_date = latest.on_date
+LEFT JOIN LATERAL (
+  SELECT f2.rate_date AS on_date FROM fx_rates f2
+  WHERE f2.base_currency = src.currency AND f2.quote_currency = 'KRW'
+    AND f2.provider = @fx_provider AND f2.rate_date <= ph.price_date
+  ORDER BY f2.rate_date DESC
+  LIMIT 1
+) fxd ON true
+LEFT JOIN fx_rates f
+  ON f.base_currency = src.currency AND f.quote_currency = 'KRW' AND f.provider = @fx_provider
+ AND f.rate_date = fxd.on_date
+WHERE v.id = ANY(@variant_ids::bigint[]) AND src.price_kind = 'sale'
+ORDER BY v.id, src.id;
 
 -- name: CreateUserTrade :one
 INSERT INTO user_trades (user_id, card_variant_id, price_krw, trade_date, condition)

@@ -60,6 +60,17 @@ func (q *Queries) AddCollectionItem(ctx context.Context, arg AddCollectionItemPa
 	return i, err
 }
 
+const countCollectionItems = `-- name: CountCollectionItems :one
+SELECT count(*) FROM collection_items WHERE user_id = $1
+`
+
+func (q *Queries) CountCollectionItems(ctx context.Context, userID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countCollectionItems, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUser = `-- name: CreateUser :one
 
 INSERT INTO users (email, password_hash, display_name)
@@ -195,27 +206,196 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 	return i, err
 }
 
-const listCollectionItems = `-- name: ListCollectionItems :many
-SELECT id, user_id, card_variant_id, condition, quantity, created_at, updated_at FROM collection_items WHERE user_id = $1 ORDER BY id
+const listCollectionForValue = `-- name: ListCollectionForValue :many
+SELECT i.card_variant_id, i.quantity, v.card_id, c.language
+FROM collection_items i
+JOIN card_variants v ON v.id = i.card_variant_id
+JOIN cards c ON c.id = v.card_id
+WHERE i.user_id = $1
+ORDER BY i.id
 `
 
-func (q *Queries) ListCollectionItems(ctx context.Context, userID uuid.UUID) ([]CollectionItem, error) {
-	rows, err := q.db.Query(ctx, listCollectionItems, userID)
+type ListCollectionForValueRow struct {
+	CardVariantID int64
+	Quantity      int32
+	CardID        int64
+	Language      string
+}
+
+// 평가액 계산에 쓰는 보유 카드 전체 (#10).
+func (q *Queries) ListCollectionForValue(ctx context.Context, userID uuid.UUID) ([]ListCollectionForValueRow, error) {
+	rows, err := q.db.Query(ctx, listCollectionForValue, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CollectionItem
+	var items []ListCollectionForValueRow
 	for rows.Next() {
-		var i CollectionItem
+		var i ListCollectionForValueRow
+		if err := rows.Scan(
+			&i.CardVariantID,
+			&i.Quantity,
+			&i.CardID,
+			&i.Language,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCollectionPage = `-- name: ListCollectionPage :many
+SELECT i.id, i.card_variant_id, i.condition, i.quantity, i.updated_at, v.variant,
+       c.id AS card_id, c.language, c.tcgdex_id, c.name, c.local_id, c.has_ko_edition,
+       c.image_url, c.found_image_url,
+       s.tcgdex_id AS set_tcgdex_id, s.name AS set_name, p.name_ko AS species_name_ko
+FROM collection_items i
+JOIN card_variants v ON v.id = i.card_variant_id
+JOIN cards c ON c.id = v.card_id
+JOIN sets s ON s.id = c.set_id
+LEFT JOIN pokemon_species p ON p.dex_id = c.dex_ids[1]
+WHERE i.user_id = $1
+ORDER BY i.updated_at DESC, i.id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListCollectionPageParams struct {
+	UserID uuid.UUID
+	Off    int32
+	Lim    int32
+}
+
+type ListCollectionPageRow struct {
+	ID            int64
+	CardVariantID int64
+	Condition     string
+	Quantity      int32
+	UpdatedAt     time.Time
+	Variant       string
+	CardID        int64
+	Language      string
+	TcgdexID      string
+	Name          string
+	LocalID       string
+	HasKoEdition  bool
+	ImageUrl      *string
+	FoundImageUrl *string
+	SetTcgdexID   string
+	SetName       string
+	SpeciesNameKo *string
+}
+
+// 보유 카드 목록 한 쪽과 카드 정보 (#10). 최근에 바꾼 순이다.
+func (q *Queries) ListCollectionPage(ctx context.Context, arg ListCollectionPageParams) ([]ListCollectionPageRow, error) {
+	rows, err := q.db.Query(ctx, listCollectionPage, arg.UserID, arg.Off, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCollectionPageRow
+	for rows.Next() {
+		var i ListCollectionPageRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.UserID,
 			&i.CardVariantID,
 			&i.Condition,
 			&i.Quantity,
-			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Variant,
+			&i.CardID,
+			&i.Language,
+			&i.TcgdexID,
+			&i.Name,
+			&i.LocalID,
+			&i.HasKoEdition,
+			&i.ImageUrl,
+			&i.FoundImageUrl,
+			&i.SetTcgdexID,
+			&i.SetName,
+			&i.SpeciesNameKo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listComparePrices = `-- name: ListComparePrices :many
+SELECT v.id AS card_variant_id, src.code AS source, src.currency,
+       ph.price_date, ph.price, f.rate_date AS fx_rate_date, f.rate AS fx_rate
+FROM card_variants v
+CROSS JOIN price_sources src
+JOIN LATERAL (
+  SELECT p2.price_date AS on_date FROM price_history p2
+  WHERE p2.card_variant_id = v.id AND p2.source_id = src.id
+    AND p2.price_date BETWEEN $1 AND $2
+  ORDER BY p2.price_date DESC
+  LIMIT 1
+) latest ON true
+JOIN price_history ph ON ph.card_variant_id = v.id AND ph.source_id = src.id AND ph.price_date = latest.on_date
+LEFT JOIN LATERAL (
+  SELECT f2.rate_date AS on_date FROM fx_rates f2
+  WHERE f2.base_currency = src.currency AND f2.quote_currency = 'KRW'
+    AND f2.provider = $3 AND f2.rate_date <= ph.price_date
+  ORDER BY f2.rate_date DESC
+  LIMIT 1
+) fxd ON true
+LEFT JOIN fx_rates f
+  ON f.base_currency = src.currency AND f.quote_currency = 'KRW' AND f.provider = $3
+ AND f.rate_date = fxd.on_date
+WHERE v.id = ANY($4::bigint[]) AND src.price_kind = 'sale'
+ORDER BY v.id, src.id
+`
+
+type ListComparePricesParams struct {
+	FromDate   time.Time
+	ToDate     time.Time
+	FxProvider string
+	VariantIds []int64
+}
+
+type ListComparePricesRow struct {
+	CardVariantID int64
+	Source        string
+	Currency      string
+	PriceDate     time.Time
+	Price         decimal.Decimal
+	FxRateDate    *time.Time
+	FxRate        *decimal.Decimal
+}
+
+// 변형 × 판매가 소스마다 from_date~to_date 의 가장 늦은 가격과 그 날의 직전 환율 (#10 기간 증감).
+// 조회 방식은 ListLatestPrices 와 같다.
+func (q *Queries) ListComparePrices(ctx context.Context, arg ListComparePricesParams) ([]ListComparePricesRow, error) {
+	rows, err := q.db.Query(ctx, listComparePrices,
+		arg.FromDate,
+		arg.ToDate,
+		arg.FxProvider,
+		arg.VariantIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListComparePricesRow
+	for rows.Next() {
+		var i ListComparePricesRow
+		if err := rows.Scan(
+			&i.CardVariantID,
+			&i.Source,
+			&i.Currency,
+			&i.PriceDate,
+			&i.Price,
+			&i.FxRateDate,
+			&i.FxRate,
 		); err != nil {
 			return nil, err
 		}

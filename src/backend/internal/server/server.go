@@ -42,7 +42,9 @@ func newRouter(db Pinger, q *dbq.Queries, opt Options, now func() time.Time) htt
 	if opt.UserID != nil {
 		// 그룹에 미들웨어를 걸면 허용하지 않는 메서드가 405 가 아니라 404 가 되어, 라우트마다 건다.
 		me := []echo.MiddlewareFunc{rejectCrossOrigin(), fixedUser(*opt.UserID)}
-		ch := &collectionHandlers{q: q}
+		ch := &collectionHandlers{q: q, cards: h, now: now}
+		e.GET("/me/collection", ch.list, me...)
+		e.GET("/me/collection/summary", ch.summary, me...)
 		e.POST("/me/collection", ch.add, me...)
 		e.PATCH("/me/collection/:id", ch.update, me...)
 		e.DELETE("/me/collection/:id", ch.remove, me...)

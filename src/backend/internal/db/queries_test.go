@@ -262,7 +262,7 @@ func TestUserCollectionAndTrade(t *testing.T) {
 	if item2.ID != item.ID || item2.Quantity != 3 {
 		t.Errorf("수량 갱신: id %d→%d, quantity %d", item.ID, item2.ID, item2.Quantity)
 	}
-	items, err := q.ListCollectionItems(ctx, u.ID)
+	items, err := q.ListCollectionForValue(ctx, u.ID)
 	if err != nil || len(items) != 1 {
 		t.Fatalf("items = %d, %v", len(items), err)
 	}

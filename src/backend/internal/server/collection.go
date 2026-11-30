@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,7 +23,9 @@ const maxQuantity = 9999
 const pgUniqueViolation = "23505"
 
 type collectionHandlers struct {
-	q *dbq.Queries
+	q     *dbq.Queries
+	cards *cardHandlers // 카드 요약·최신가
+	now   func() time.Time
 }
 
 type addCollectionRequest struct {
@@ -161,4 +164,115 @@ func checkQuantity(n int32) error {
 		return invalidBody(fmt.Sprintf("수량은 1~%d 사이의 정수여야 합니다", maxQuantity))
 	}
 	return nil
+}
+
+// list 는 GET /me/collection 이다.
+func (h *collectionHandlers) list(c *echo.Context) error {
+	page, err := parseIntParam(c, "page", 1, 1, maxPage)
+	if err != nil {
+		return err
+	}
+	size, err := parseIntParam(c, "size", defaultSize, 1, maxSize)
+	if err != nil {
+		return err
+	}
+	ctx, user := c.Request().Context(), currentUser(c)
+	total, err := h.q.CountCollectionItems(ctx, user)
+	if err != nil {
+		return fmt.Errorf("count collection: %w", err)
+	}
+	rows, err := h.q.ListCollectionPage(ctx, dbq.ListCollectionPageParams{
+		UserID: user, Lim: int32(size), Off: int32((page - 1) * size),
+	})
+	if err != nil {
+		return fmt.Errorf("list collection: %w", err)
+	}
+	cards := make([]summaryInput, len(rows))
+	for i, r := range rows {
+		cards[i] = summaryInput{
+			ID: r.CardID, Language: r.Language, TcgdexID: r.TcgdexID, Name: r.Name, LocalID: r.LocalID,
+			SetTcgdexID: r.SetTcgdexID, SetName: r.SetName, ImageURL: api.PickImageURL(r.ImageUrl, r.FoundImageUrl),
+			HasKoEdition: r.HasKoEdition, SpeciesNameKo: r.SpeciesNameKo,
+		}
+	}
+	prices, err := h.cards.latestPrices(ctx, cardIDs(cards))
+	if err != nil {
+		return err
+	}
+	summaries, err := h.cards.summariesWith(ctx, cards, prices)
+	if err != nil {
+		return err
+	}
+	items := make([]api.CollectionItem, len(rows))
+	today := api.PeriodStart(h.now(), 0)
+	for i, r := range rows {
+		unit := api.PickUnitPrice(r.Language, r.CardVariantID, prices[r.CardID], today)
+		items[i] = api.NewCollectionItem(r.ID, summaries[i], r.Variant, r.Condition, r.Quantity, unit, r.UpdatedAt)
+	}
+	return c.JSON(http.StatusOK, api.Page[api.CollectionItem]{Items: items, Page: page, Size: size, Total: total})
+}
+
+// summary 는 GET /me/collection/summary 이다.
+func (h *collectionHandlers) summary(c *echo.Context) error {
+	period := c.QueryParam("period")
+	if period == "" {
+		period = defaultPeriod
+	}
+	days, ok := api.PeriodDays[period]
+	if !ok {
+		return invalidParam("period 는 7d, 30d, 90d, 1y 중 하나여야 합니다")
+	}
+	ctx := c.Request().Context()
+	rows, err := h.q.ListCollectionForValue(ctx, currentUser(c))
+	if err != nil {
+		return fmt.Errorf("list collection for value: %w", err)
+	}
+	today, compareOn := api.PeriodStart(h.now(), 0), api.PeriodStart(h.now(), days)
+	ids := make([]int64, len(rows))
+	variants := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i], variants[i] = r.CardID, r.CardVariantID
+	}
+	prices, err := h.cards.latestPrices(ctx, ids)
+	if err != nil {
+		return err
+	}
+	compare, err := h.comparePrices(ctx, variants, compareOn)
+	if err != nil {
+		return err
+	}
+	holdings := make([]api.Holding, len(rows))
+	for i, r := range rows {
+		hd := api.Holding{Quantity: r.Quantity, Current: api.PickUnitPrice(r.Language, r.CardVariantID, prices[r.CardID], today)}
+		if hd.Current != nil {
+			if p, ok := compare[compareKey{r.CardVariantID, hd.Current.Source}]; ok {
+				hd.Previous = &p
+			}
+		}
+		holdings[i] = hd
+	}
+	return c.JSON(http.StatusOK, api.Valuate(period, compareOn, holdings))
+}
+
+type compareKey struct {
+	variantID int64
+	source    string
+}
+
+// comparePrices 는 변형 × 소스의 비교 단가이다.
+func (h *collectionHandlers) comparePrices(ctx context.Context, variants []int64, compareOn time.Time) (map[compareKey]api.LatestPrice, error) {
+	rows, err := h.q.ListComparePrices(ctx, dbq.ListComparePricesParams{
+		VariantIds: variants, FromDate: compareOn.AddDate(0, 0, -api.CompareWindowDays), ToDate: compareOn, FxProvider: api.FxProvider,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list compare prices: %w", err)
+	}
+	m := make(map[compareKey]api.LatestPrice, len(rows))
+	for _, r := range rows {
+		m[compareKey{r.CardVariantID, r.Source}] = api.LatestPrice{
+			VariantID: r.CardVariantID, Source: r.Source, Currency: r.Currency,
+			Date: r.PriceDate, Amount: r.Price, FxDate: r.FxRateDate, FxRate: r.FxRate,
+		}
+	}
+	return m, nil
 }
