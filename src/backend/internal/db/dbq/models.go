@@ -35,6 +35,10 @@ type Card struct {
 	HasKoEdition bool
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	// 직접 확인해 찾은 이미지 기본 주소 (확장자 없음). image_url 이 없을 때만 쓴다
+	FoundImageUrl *string
+	// 사진 확인 결과(있음·없음)를 마지막으로 얻은 시각. 확인에 실패하면 바꾸지 않는다
+	ImageCheckedAt *time.Time
 }
 
 type CardLink struct {

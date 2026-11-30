@@ -13,6 +13,7 @@ RETURNING id;
 
 -- name: UpsertCard :one
 -- has_ko_edition 은 한글판 연결 작업이 따로 갱신하므로 여기서 바꾸지 않는다.
+-- 세트·번호가 바뀌면 예전 번호로 확인한 사진(#20)을 비운다. 다음 실행에서 다시 확인한다.
 INSERT INTO cards (set_id, language, tcgdex_id, local_id, name, rarity, image_url, dex_ids)
 VALUES (@set_id, @language, @tcgdex_id, @local_id, @name, @rarity, @image_url, @dex_ids)
 ON CONFLICT (language, tcgdex_id) DO UPDATE
@@ -22,6 +23,8 @@ SET set_id = EXCLUDED.set_id,
     rarity = EXCLUDED.rarity,
     image_url = EXCLUDED.image_url,
     dex_ids = EXCLUDED.dex_ids,
+    found_image_url = CASE WHEN cards.set_id = EXCLUDED.set_id AND cards.local_id = EXCLUDED.local_id THEN cards.found_image_url END,
+    image_checked_at = CASE WHEN cards.set_id = EXCLUDED.set_id AND cards.local_id = EXCLUDED.local_id THEN cards.image_checked_at END,
     updated_at = now()
 RETURNING id;
 
@@ -52,12 +55,43 @@ UPDATE cards
 SET local_id = @local_id,
     name = @name,
     image_url = @image_url,
+    found_image_url = CASE WHEN local_id = @local_id THEN found_image_url END,
+    image_checked_at = CASE WHEN local_id = @local_id THEN image_checked_at END,
     updated_at = now()
 WHERE language = @language
   AND tcgdex_id = @tcgdex_id
   AND (local_id IS DISTINCT FROM @local_id
        OR name IS DISTINCT FROM @name
        OR image_url IS DISTINCT FROM @image_url);
+
+-- name: ListCardsForImageCheck :many
+-- 사진을 확인할 카드 (#20). API 가 주소를 주지 않은 카드 중 아직 확인하지 않은 것 전부와,
+-- 확인한 지 오래된 것을 오래된 순으로 recheck_limit 장까지. set_ids 가 비면 모든 세트이다.
+SELECT c.id, c.language, c.tcgdex_id, c.local_id, s.tcgdex_id AS set_tcgdex_id
+FROM cards c
+JOIN sets s ON s.id = c.set_id
+WHERE c.id IN (
+  SELECT c1.id FROM cards c1 JOIN sets s1 ON s1.id = c1.set_id
+  WHERE c1.image_url IS NULL AND c1.image_checked_at IS NULL
+    AND c1.language = ANY(@languages::text[])
+    AND (cardinality(@set_ids::text[]) = 0 OR s1.tcgdex_id = ANY(@set_ids::text[]))
+  UNION ALL
+  (SELECT c2.id FROM cards c2 JOIN sets s2 ON s2.id = c2.set_id
+   WHERE c2.image_url IS NULL AND c2.image_checked_at < @recheck_before::timestamptz
+     AND c2.language = ANY(@languages::text[])
+     AND (cardinality(@set_ids::text[]) = 0 OR s2.tcgdex_id = ANY(@set_ids::text[]))
+   ORDER BY c2.image_checked_at, c2.id
+   LIMIT @recheck_limit)
+)
+ORDER BY (c.image_checked_at IS NOT NULL), c.language, s.tcgdex_id, c.id;
+
+-- name: SetCardImageCheck :execrows
+-- 사진 확인 결과를 저장한다 (#20). 확인하는 동안 API 주소가 생기거나 번호가 바뀐 카드는 건드리지 않는다.
+-- 카드 정보가 바뀐 것이 아니므로 updated_at 은 그대로 둔다.
+UPDATE cards
+SET found_image_url = @found_image_url,
+    image_checked_at = @checked_at::timestamptz
+WHERE id = @id AND local_id = @local_id AND image_url IS NULL;
 
 -- name: UpsertPokemonSpecies :execrows
 -- 종 이름 전체를 한 번에 upsert 한다 (#5, Q5). 값이 같은 행은 갱신하지 않는다.
