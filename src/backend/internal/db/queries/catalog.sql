@@ -93,6 +93,15 @@ SET found_image_url = @found_image_url,
     image_checked_at = @checked_at::timestamptz
 WHERE id = @id AND local_id = @local_id AND image_url IS NULL;
 
+-- name: ClearExcludedImages :execrows
+-- 제외 목록(언어/세트/번호)에 있는 카드의 찾은 주소를 비운다 (#20). API 주소는 건드리지 않는다.
+UPDATE cards c
+SET found_image_url = NULL
+FROM sets s
+WHERE s.id = c.set_id
+  AND c.found_image_url IS NOT NULL
+  AND c.language || '/' || s.tcgdex_id || '/' || c.local_id = ANY(@keys::text[]);
+
 -- name: UpsertPokemonSpecies :execrows
 -- 종 이름 전체를 한 번에 upsert 한다 (#5, Q5). 값이 같은 행은 갱신하지 않는다.
 INSERT INTO pokemon_species (dex_id, name_en, name_ja, name_ko)

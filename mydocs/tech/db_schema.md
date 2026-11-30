@@ -97,6 +97,8 @@ erDiagram
         text name
         text rarity
         text image_url
+        text found_image_url "직접 확인한 주소 (#20)"
+        timestamptz image_checked_at
         bool has_ko_edition "일본판 카드에만 의미"
     }
     card_variants {
@@ -310,6 +312,8 @@ CREATE TABLE cards (
   name           text NOT NULL,
   rarity         text,
   image_url      text,
+  found_image_url  text,        -- 00006 (#20): 직접 확인해 찾은 이미지 주소. image_url 이 없을 때만 쓴다
+  image_checked_at timestamptz, -- 00006 (#20): 있음·없음 결과를 마지막으로 얻은 시각
   dex_ids        integer[],
   has_ko_edition boolean NOT NULL DEFAULT false,
   created_at     timestamptz NOT NULL DEFAULT now(),

@@ -46,6 +46,8 @@ type Result struct {
 	Found       int // 파일이 있음
 	Missing     int // 파일이 없음 (404)
 	Failed      int // 있고 없음을 알 수 없음. 다음 실행에서 다시 확인한다
+	Excluded    int // 제외 목록의 카드 (확인하지 않고 없음으로 저장)
+	Cleared     int // 제외 목록에 있어 저장된 주소를 비운 카드
 	Skipped     int // 시리즈를 알 수 없는 세트의 카드. 다음 실행에서 다시 확인한다
 	SetsSkipped int
 	Duration    time.Duration
@@ -55,7 +57,8 @@ type Result struct {
 func (r Result) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("cards", r.Cards), slog.Int("found", r.Found), slog.Int("missing", r.Missing),
-		slog.Int("failed", r.Failed), slog.Int("skipped", r.Skipped), slog.Int("sets_skipped", r.SetsSkipped),
+		slog.Int("failed", r.Failed), slog.Int("excluded", r.Excluded), slog.Int("cleared", r.Cleared),
+		slog.Int("skipped", r.Skipped), slog.Int("sets_skipped", r.SetsSkipped),
 		slog.Duration("duration", r.Duration),
 	)
 }
@@ -67,11 +70,12 @@ type Checker struct {
 
 	now          func() time.Time
 	recheckLimit int
+	excluded     []string // 제외할 카드 (imageKey)
 }
 
 // New 는 확인 작업을 만든다. api 는 다른 TCGdex 작업과 함께 써서 요청 간격을 공유한다.
 func New(pool *pgxpool.Pool, api *tcgdex.Client) *Checker {
-	return &Checker{pool: pool, api: api, now: time.Now, recheckLimit: recheckLimit}
+	return &Checker{pool: pool, api: api, now: time.Now, recheckLimit: recheckLimit, excluded: excludedKeys}
 }
 
 // Run 은 대상 카드를 차례로 확인하고, 결과를 카드마다 바로 저장한다.
@@ -101,6 +105,12 @@ func (c *Checker) run(ctx context.Context, opt Options, res *Result) error {
 		setIDs = []string{} // nil 은 NULL 로 전달되어 cardinality 조건이 거짓이 된다
 	}
 	q := dbq.New(c.pool)
+	// 제외 목록이 늘면 이미 저장된 주소도 비운다. 범위를 좁혀 실행해도 목록 전체에 적용한다.
+	cleared, err := q.ClearExcludedImages(ctx, c.excluded)
+	if err != nil {
+		return fmt.Errorf("제외 목록: %w", err)
+	}
+	res.Cleared = int(cleared)
 	cards, err := q.ListCardsForImageCheck(ctx, dbq.ListCardsForImageCheckParams{
 		Languages: langs, SetIds: setIDs,
 		RecheckBefore: c.now().Add(-recheckAfter), RecheckLimit: int32(c.recheckLimit),
@@ -122,6 +132,15 @@ func (c *Checker) run(ctx context.Context, opt Options, res *Result) error {
 	type setKey struct{ lang, id string }
 	series := map[setKey]string{} // 시리즈 ID. 알 수 없으면 빈 문자열
 	for _, cd := range cards {
+		if slices.Contains(c.excluded, imageKey(cd.Language, cd.SetTcgdexID, cd.LocalID)) {
+			if _, err := q.SetCardImageCheck(ctx, dbq.SetCardImageCheckParams{
+				ID: cd.ID, LocalID: cd.LocalID, CheckedAt: c.now(),
+			}); err != nil {
+				return fmt.Errorf("카드 %s 저장: %w", cd.TcgdexID, err)
+			}
+			res.Excluded++
+			continue
+		}
 		key := setKey{cd.Language, cd.SetTcgdexID}
 		serie, ok := series[key]
 		if !ok {

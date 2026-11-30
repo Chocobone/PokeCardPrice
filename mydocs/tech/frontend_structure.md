@@ -38,7 +38,7 @@
 | `stores/` | Pinia 스토어 (`movers.ts`, `search.ts`, `cardDetail.ts`) |
 | `views/` | 라우트 화면 |
 | `components/layout/` | 헤더·푸터 |
-| `components/common/` | 공용: `CardImage`, `LangBadge`, `StateView`, `PageNav` |
+| `components/common/` | 공용: `CardImage`(`fromJa`이면 "일본판 이미지" 표기), `LangBadge`, `StateView`, `PageNav` |
 | `components/cards/`, `components/movers/` | 기능별 컴포넌트 |
 | `components/card-detail/` | 카드 상세 (#13): `CardHeader`, `PriceHeadline`, `PriceTable`, `LinkedCards`, `PriceHistory`, `PriceChart`, `PriceSummary` |
 | `utils/format.ts` | 금액·원화·변동률·날짜 표시 형식, 오래된 가격 판정(`isStale`), 소스·변형 표시 이름, 출처 문구(`SOURCE_ATTRIBUTION`) |

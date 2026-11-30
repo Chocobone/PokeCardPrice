@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -372,4 +373,54 @@ func TestCanceledContext(t *testing.T) {
 	if _, err := e.c.Run(ctx, Options{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
 	}
+}
+
+func TestExcludedKeys(t *testing.T) {
+	if len(excludedKeys) != 37 {
+		t.Fatalf("제외 카드 %d장, want 37", len(excludedKeys))
+	}
+	for key, want := range map[string]bool{
+		"ja/M1S/056": false, "ja/M1S/057": true, "ja/M1S/092": true, "ja/M1S/093": false,
+		"ja/M4/102": false, "ja/M4/103": true, "ja/M4/104": false, "ja/M4/117": false, "en/M4/103": false,
+	} {
+		if got := slices.Contains(excludedKeys, key); got != want {
+			t.Errorf("%s = %v, want %v", key, got, want)
+		}
+	}
+}
+
+// 제외 목록의 카드는 새로 확인하지 않고, 이미 저장된 주소는 비우며, 다시 확인할 때도 되살아나지 않는다.
+func TestExcludedImages(t *testing.T) {
+	e := setup(t)
+	e.addSet(t, "ja", "M4", "102", "103")
+	e.addSet(t, "en", "M4", "103") // 언어가 다르면 제외하지 않는다
+	e.srv.series = map[string]string{"ja/M4": "M", "en/M4": "M"}
+	e.srv.status = map[string]int{"ja/M/M4/102": 200, "ja/M/M4/103": 200, "en/M/M4/103": 200}
+	check := func(step string, got, want Result) {
+		t.Helper()
+		got.Duration = 0
+		if got != want {
+			t.Errorf("%s = %+v, want %+v", step, got, want)
+		}
+		e.wantState(t, "ja", "M4-102", e.url+"/ja/M/M4/102", true)
+		e.wantState(t, "ja", "M4-103", "", true)
+		e.wantState(t, "en", "M4-103", e.url+"/en/M/M4/103", true)
+		if slices.Contains(e.srv.heads, "ja/M/M4/103") {
+			t.Errorf("%s: 제외한 카드를 확인함", step)
+		}
+	}
+	check("새 카드", e.run(t, Options{}), Result{Cards: 3, Found: 2, Excluded: 1})
+
+	// 목록에 넣기 전에 저장된 주소. 범위가 달라도 비우고, API 주소와 updated_at 은 그대로 둔다.
+	e.exec(t, `UPDATE cards SET updated_at = '2026-01-01', found_image_url = 'old', image_url = 'api' WHERE language = 'ja' AND local_id = '103'`)
+	check("저장된 주소", e.run(t, Options{Languages: []string{"en"}}), Result{Cleared: 1})
+	var kept bool
+	if err := e.pool.QueryRow(e.ctx, `SELECT image_url = 'api' AND updated_at = '2026-01-01' FROM cards
+		WHERE language = 'ja' AND local_id = '103'`).Scan(&kept); err != nil || !kept {
+		t.Errorf("API 주소·updated_at 이 바뀜 (err=%v)", err)
+	}
+	e.exec(t, `UPDATE cards SET image_url = NULL`)
+
+	e.now = e.now.Add(recheckAfter + time.Minute)
+	check("30일 뒤", e.run(t, Options{}), Result{Cards: 3, Found: 2, Excluded: 1})
 }

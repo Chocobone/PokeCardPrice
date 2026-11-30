@@ -10,6 +10,24 @@ import (
 	"time"
 )
 
+const clearExcludedImages = `-- name: ClearExcludedImages :execrows
+UPDATE cards c
+SET found_image_url = NULL
+FROM sets s
+WHERE s.id = c.set_id
+  AND c.found_image_url IS NOT NULL
+  AND c.language || '/' || s.tcgdex_id || '/' || c.local_id = ANY($1::text[])
+`
+
+// 제외 목록(언어/세트/번호)에 있는 카드의 찾은 주소를 비운다 (#20). API 주소는 건드리지 않는다.
+func (q *Queries) ClearExcludedImages(ctx context.Context, keys []string) (int64, error) {
+	result, err := q.db.Exec(ctx, clearExcludedImages, keys)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteStaleAutoCardLinks = `-- name: DeleteStaleAutoCardLinks :execrows
 DELETE FROM card_links l
 USING cards ko
