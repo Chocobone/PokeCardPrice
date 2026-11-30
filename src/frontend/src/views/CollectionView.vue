@@ -209,11 +209,12 @@ h2:focus {
 
 /* 스크롤 위치와 관계없이 보이도록 화면 아래에 띄운다. */
 .message {
+  /* 비어 있을 때도 여백(gap)을 차지하지 않게 흐름에서 뺀다. */
+  position: fixed;
   margin: 0;
 }
 
 .message.shown {
-  position: fixed;
   left: 50%;
   bottom: var(--space-4);
   z-index: 6;

@@ -296,7 +296,7 @@ interface TradeEntry extends TradeFields {
 ### 4. 목업 (`src/frontend/src/api/mock/`)
 
 - `.env.development`의 `VITE_API_MOCK=true`이면 `src/api/cards.ts`가 목업을 쓴다. #8 이후 기본값은 `false`(실제 API)이고, 백엔드 없이 화면을 볼 때만 `true`로 바꾼다(Vite 재시작 필요). 화면·스토어는 목업 여부를 모른다. 운영 빌드(`.env.development` 미적용)에서는 목업 코드가 번들에 들어가지 않는다.
-- 목업은 검색·순위·카드 상세·시세 추이 네 함수를 흉내 낸다. 통화는 실제 API처럼 영어판 USD(`tcgcsv`), 일본판 EUR(`tcgdex_cardmarket`)이고 한글판 대표가는 `null`이다. 원화는 고정 환율(USD 1,400·EUR 1,500)로 만든다. 기준일은 `2026-11-16` 고정이라 화면에서는 모두 "오래된 가격"으로 보인다.
+- 목업은 검색·순위·카드 상세·시세 추이 네 함수와 내 컬렉션을 흉내 낸다. 통화는 실제 API처럼 영어판 USD(`tcgcsv`), 일본판 EUR(`tcgdex_cardmarket`)이고 한글판 대표가는 `null`이다. 원화는 고정 환율(USD 1,400·EUR 1,500)로 만든다. 기준일은 `2026-11-16` 고정이라 화면에서는 모두 "오래된 가격"으로 보인다.
 - 상세·추이는 변형 × 소스 계열로 만든다 (#13). 연결 카드는 없다. 기준일의 추이 마지막 값이 상세 가격과 같다.
   - 영어판: 일반/TCGplayer(대표가), 일반/Cardmarket, 리버스 홀로/TCGplayer
   - 일본판: 일반/Cardmarket(대표가), 리버스 홀로/Cardmarket
@@ -305,7 +305,8 @@ interface TradeEntry extends TradeFields {
   - 약 20%의 카드는 대표가 계열이 내내 같은 값 (최소 = 최대)
 - 응답 지연 300ms, 요청 취소(`AbortSignal`) 지원. 검색어 `__error`는 500 오류를 흉내 낸다.
 - 상황 전환 (개발용): 주소에 `?mock=empty`를 붙이면 모든 목업 응답이 빈 결과, `?mock=error`면 500 오류가 된다. 빈 상태·오류 화면 확인용이다.
-- 호출 수: `globalThis.__mockStats` (`{ search, movers, card, prices }`). 캐시 동작 확인용이다.
+- 내 컬렉션 (#14, `mock/collection.ts`): 메모리의 30종(새로고침하면 처음으로 돌아감). 합산·수량 한도·겹침(409)·404를 흉내 낸다. 리버스 홀로는 비교 가격이 없고, 90일은 `changeRate`만, 1년은 증감 전체가 `null`이다. `?mock=off`는 꺼진 서버(404), `?mock=unpriced`는 가격 없는 카드만 보유한 상황이다(컬렉션만 해당).
+- 호출 수: `globalThis.__mockStats` (`{ search, movers, card, prices, collection, summary, mutations }`). 캐시 동작 확인용이다.
 - 카드 정보는 개발 DB 표본, 가격·변동률은 카드 ID로 만든 임의 값이다(같은 카드는 늘 같은 값). 약 12%의 카드는 시세 없음(`price: null`)으로 둔다.
 
 #### 목업 데이터
@@ -367,6 +368,7 @@ LEFT JOIN pokemon_species p ON p.dex_id = c.dex_ids[1];
 
 - #8: 백엔드가 이 계약대로 응답한다. `types.ts`·목업을 이 계약에 맞췄고, `.env.development`의 `VITE_API_MOCK`을 `false`로 바꿔 실제 API로 전환했다. 프론트엔드 API 함수: `searchCards`, `getMovers`, `getCard`, `getCardPrices` (`src/api/cards.ts`).
 - #13: 카드 상세 화면은 `CardDetail`·`PriceHistoryResponse`를 쓴다.
+- #14: 내 컬렉션 화면은 `src/api/collection.ts`로 `/me/collection`을 쓴다. 거래가(`/me/trades`) 화면은 없다.
 - #7: 한글판 카드의 대표가(현재 `null`)와 일본판 참고가 소스를 더할 때 대표가 규칙(2절)을 갱신한다.
 
 ## 참고 자료
