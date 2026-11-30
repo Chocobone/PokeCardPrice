@@ -227,6 +227,22 @@ export interface TradeEntry extends TradeFields {
   variant: string
 }
 
+export interface CollectionParams {
+  page?: number
+  size?: number
+}
+
+/** POST /me/collection 본문 */
+export interface NewCollectionItem {
+  cardId: number
+  variant: string
+  condition: Condition
+  quantity: number
+}
+
+/** PATCH /me/collection/{id} 본문. 하나 이상 */
+export type CollectionPatch = Partial<Pick<NewCollectionItem, 'condition' | 'quantity'>>
+
 /** 오류 응답 본문 */
 export interface ErrorBody {
   error: { code: string; message: string }

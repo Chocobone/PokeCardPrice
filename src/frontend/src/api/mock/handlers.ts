@@ -25,17 +25,21 @@ const AS_OF = '2026-11-16'
 const PREV_DAYS: Record<MoversParams['period'], number> = { '7d': 7, '30d': 30 }
 
 /** 목업 호출 수 (개발 확인용). */
-export const mockStats = { search: 0, movers: 0, card: 0, prices: 0 }
+export const mockStats = { search: 0, movers: 0, card: 0, prices: 0, collection: 0, summary: 0, mutations: 0 }
 // 개발 확인 도구(헤드리스 브라우저)가 모듈 경로와 상관없이 읽을 수 있게 전역에도 둔다.
 Object.assign(globalThis, { __mockStats: mockStats })
+
+// off(컬렉션이 꺼진 서버)와 unpriced(가격 없는 카드만 보유)는 컬렉션 목업만 쓴다.
+const SCENARIOS = ['empty', 'error', 'off', 'unpriced'] as const
+type Scenario = (typeof SCENARIOS)[number]
 
 /**
  * 개발용 상황 전환. 주소에 ?mock=empty 또는 ?mock=error 를 붙이면 모든 목업 응답이 빈 결과·서버 오류가 된다.
  * 화면의 빈 상태·오류 상태를 확인할 때 쓴다. 목업 코드라 운영 빌드에는 없다.
  */
-function scenario(): 'empty' | 'error' | null {
+export function scenario(): Scenario | null {
   const v = new URLSearchParams(globalThis.location?.search ?? '').get('mock')
-  return v === 'empty' || v === 'error' ? v : null
+  return SCENARIOS.find((s) => s === v) ?? null
 }
 
 /** 같은 입력이면 같은 값을 내는 0~1 난수 (mulberry32). */
@@ -51,7 +55,7 @@ const CURRENCY: Record<Language, Currency> = { en: 'USD', ja: 'EUR', ko: 'KRW' }
 const SOURCE: Record<Language, string> = { en: 'tcgcsv', ja: 'tcgdex_cardmarket', ko: 'mock_kr' }
 const KRW_RATE: Record<Currency, number> = { USD: 1400, EUR: 1500, KRW: 1 }
 
-function dateBefore(daysAgo: number): string {
+export function dateBefore(daysAgo: number): string {
   const d = new Date(`${AS_OF}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() - daysAgo)
   return d.toISOString().slice(0, 10)
@@ -85,13 +89,13 @@ function imageOf(card: MockCard): Pick<CardSummary, 'imageUrl' | 'imageFromJa'> 
   return { imageUrl, imageFromJa: imageUrl !== null }
 }
 
-function withPrice(card: MockCard): CardSummary {
+export function withPrice(card: MockCard): CardSummary {
   const amount = baseAmount(card)
   return { ...card, ...imageOf(card), price: amount === null ? null : priceOf(card, 0, amount) }
 }
 
 /** 지정한 시간만큼 기다린다. signal 이 취소되면 AbortError 로 끝난다. */
-function delay(signal?: AbortSignal): Promise<void> {
+export function delay(signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const abort = () => {
       clearTimeout(timer)
@@ -241,6 +245,17 @@ function seriesPrice(card: MockCard, spec: SeriesSpec, daysAgo: number): Price |
   }
 }
 
+/** 변형의 우선 소스 가격 (컬렉션 목업). 없으면 null. */
+export function variantPrice(card: MockCard, variant: string, daysAgo: number): Price | null {
+  const spec = seriesSpecs(card).find((s) => s.variant === variant)
+  return spec ? seriesPrice(card, spec, daysAgo) : null
+}
+
+/** 카드의 변형 목록. */
+export function variantsOf(card: MockCard): string[] {
+  return [...new Set(['normal', ...seriesSpecs(card).map((s) => s.variant)])]
+}
+
 /** 카드 상세. 변형·소스는 seriesSpecs, 연결 카드는 없다. */
 export async function getCard(id: number, signal?: AbortSignal): Promise<CardDetail> {
   await delay(signal)
@@ -249,7 +264,7 @@ export async function getCard(id: number, signal?: AbortSignal): Promise<CardDet
   const card = findCard(id)
   const summary = withPrice(card)
   const specs = seriesSpecs(card)
-  const variants = [...new Set(['normal', ...specs.map((s) => s.variant)])].map((variant) => ({
+  const variants = variantsOf(card).map((variant) => ({
     variant,
     prices: specs
       .filter((s) => s.variant === variant)
@@ -267,7 +282,7 @@ export async function getCard(id: number, signal?: AbortSignal): Promise<CardDet
   }
 }
 
-const PERIOD_DAYS: Record<Period, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 365 }
+export const PERIOD_DAYS: Record<Period, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 365 }
 
 const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
 

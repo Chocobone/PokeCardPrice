@@ -27,6 +27,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '카드 상세' },
   },
   {
+    path: '/collection',
+    name: 'collection',
+    component: () => import('@/views/CollectionView.vue'),
+    meta: { title: '내 컬렉션' },
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
     component: () => import('@/views/NotFoundView.vue'),
