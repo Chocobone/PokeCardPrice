@@ -240,6 +240,7 @@ TCGCSV가 TCGplayer 데이터를 재공개할 권한이 있는지, TCGplayer 약
 | 포케폴리오 | 작업지시자 결정 (화면 수집은 약관 금지) |
 | 번개장터 | 작업지시자 결정 |
 | 중고나라, KREAM | 약관이 무단 복제·이용 금지 |
+| SNKRDUNK(스니덩) | 약관이 크롤링·스크레이핑 금지(제7조 1항 13호), 공개된 공식 경로를 확인하지 못함 (#19, 2026-11-30). `snkrdunk_source.md` |
 | 네이버 쇼핑 검색 API | 종료 (2차 출처), NAVER API HUB에 없음 |
 | Cardmarket 직접 수집 | `robots.txt`가 AI 크롤러 차단, 공개 API 없음 |
 
@@ -269,6 +270,7 @@ TCGCSV가 TCGplayer 데이터를 재공개할 권한이 있는지, TCGplayer 약
 | 한글판·일본판 세트 코드·번호 일치 범위 | #5 완료: `ko` 세트 91/95가 `ja`와 ID 일치, `ko` 카드 239장 모두 같은 ID·`dexId`의 `ja` 카드와 자동 연결 (`catalog_collector.md` 4절·구현 결과) |
 | 한글판 카드 이름 (TCGdex `ko` 미수록 카드) | #5 확인: 해외 공개 소스로는 얻을 수 없음. 포켓몬 카드는 한글 종 이름(`pokemon_species`)으로 검색 보완, 트레이너스·에너지는 범위 밖 (`catalog_collector.md` 7절) |
 | Frankfurter 호출 한도·공휴일 동작 | #6 확인 (2026-11-19): 응답 헤더·문서에 한도 없음, 주말·공휴일에도 그 날짜 혼합값, 미래 날짜는 최신 값. 응답 `date`를 기준일로 저장 (`price_collector.md` 6절) |
+| SNKRDUNK 재검토 조건 | 공식 API·데이터 제휴 공개, 운영사 서면 동의, 관련 약관 조항 변경 중 하나 (#19, `snkrdunk_source.md` 5절) |
 
 ## 참고 자료
 
